@@ -7,6 +7,9 @@ from pathlib import Path
 from PyInstaller.utils.hooks import collect_submodules, copy_metadata
 
 ROOT = Path(SPECPATH).parent
+sys.path.insert(0, str(ROOT / "packaging"))
+from bundled import optional_ffmpeg, without_unused  # noqa: E402
+
 MAC = sys.platform == "darwin"
 FF = ROOT / "packaging" / "ffmpeg" / ("macos" if MAC else "windows")
 EXT = "" if MAC else ".exe"
@@ -28,7 +31,7 @@ datas = [
     (str(ROOT / "LICENSE"), "."),
     (str(ROOT / "THIRD-PARTY-NOTICES.md"), "."),
     (str(ROOT / "CHANGELOG.md"), "."),   # Help > What's New (underprint_app/changelog.py)
-    (str(ROOT / "packaging" / "licenses"), "licenses"),   # GPL v3 (ffmpeg) and LGPL v3 (Qt), full texts
+    (str(ROOT / "packaging" / "licenses"), "licenses"),   # the GPL and LGPL in full, and what the libraries leave out
 ]
 # Python itself is in the app: its licence, as the Python this build runs on carries it.
 PYTHON_LICENCE = next(p for p in (Path(sys.base_prefix) / "LICENSE.txt",
@@ -37,7 +40,7 @@ PYTHON_LICENCE = next(p for p in (Path(sys.base_prefix) / "LICENSE.txt",
 datas += [(str(PYTHON_LICENCE), "licenses/python")]
 # Each bundled library's licence files travel with it (its metadata folder holds them).
 LIBRARIES = ("numpy", "scipy", "opencv-python", "pillow", "pyside6-essentials", "shiboken6", "cryptography", "cffi",
-             "pycparser")
+             "pycparser", "pyinstaller")
 datas += [d for dist in LIBRARIES for d in copy_metadata(dist)]
 binaries = [(str(FF / f"ffmpeg{EXT}"), "."), (str(FF / f"ffprobe{EXT}"), ".")]
 hidden = collect_submodules("underprint_app") + collect_submodules("underprint")
@@ -52,15 +55,16 @@ a = Analysis(
     hiddenimports=hidden,
     excludes=["tkinter", "matplotlib", "IPython", "pytest", "PySide6.QtWebEngineCore", "PySide6.QtQml",
               "PySide6.QtQuick", "PySide6.Qt3DCore", "PySide6.QtNetwork",
-              "yaml", "_yaml", "setuptools", "pkg_resources", "_distutils_hack"],   # the tests' and the build's own
+              "yaml", "_yaml", "setuptools", "pkg_resources", "_distutils_hack", "typing_extensions"],
+    # ^ from yaml on: the tests' and the build's own
     noarchive=False,
 )
-# Never loaded by the app (no process of the installed self-test loads them): OpenCV's own video plugin on Windows
-# (video goes through the bundled ffmpeg), Qt's TLS and network-information plugins (the update check uses
-# Python's ssl; with PySide6.QtNetwork left out, OpenSSL is packaged only where Python's ssl links it), and
-# Pillow's AVIF and WebP codecs (imported only if present). Qt's network library stays: a Qt plugin links it.
-UNUSED = ("opencv_videoio_ffmpeg", "plugins/tls/", "plugins/networkinformation/", "PIL/_avif.", "PIL/_webp.")
-a.binaries = [b for b in a.binaries if not any(u in b[0].replace("\\", "/") for u in UNUSED)]
+a.binaries, a.datas = without_unused(a.binaries, a.datas)
+if MAC:   # OpenCV links the FFmpeg that was left out: the same library, with those links made optional
+    built = next(b for b in a.binaries if b[0] == "cv2/cv2.abi3.so")
+    ours = ROOT / "packaging" / "build-assets" / "cv2.abi3.so"
+    ours.write_bytes(optional_ffmpeg(Path(built[1]).read_bytes()))
+    a.binaries = [(b[0], str(ours), b[2]) if b == built else b for b in a.binaries]
 pyz = PYZ(a.pure)
 exe = EXE(
     pyz, a.scripts, [],

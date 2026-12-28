@@ -1,7 +1,7 @@
 """Keep a released version's key file, and what that version's own code reads from it, for
 tests/test_old_key_files.py: every key file a release wrote must read the same with the code of today.
 
-    uv run python tools/old_key_files.py v0.16.1
+    uv run python tools/old_key_files.py v0.16.2
 
 For each tag given: its code is taken from Git into a temporary folder; with that code a job of two people
 ("Name One", "Name Two") is made from a 12 s test film with a fixed test key, once for each pattern
