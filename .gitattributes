@@ -1,0 +1,4 @@
+*.sh text eol=lf
+*.py text eol=lf
+LICENSE text eol=lf
+packaging/licenses/*.txt text eol=lf

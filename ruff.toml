@@ -1,0 +1,112 @@
+# Tighten freely; loosen one in its own commit, with the reason.
+line-length = 110
+target-version = "py313"     # pyproject: requires-python >=3.13 (macOS builds use 3.13)
+extend-exclude = ["check.py"]
+
+[lint]
+select = [
+    "E", "F", "W",      # errors, undefined names, whitespace
+    "I",                # import order
+    "B",                # likely bugs
+    "UP",               # current syntax
+    "SIM",              # the simpler form
+    "RUF",              # ruff's own
+    "BLE",              # except Exception that hides the cause
+    "S110", "S112",     # except: pass, except: continue
+    "ERA",              # commented-out code
+    "C901", "PLR0915",  # a function too tangled or too long to review
+    "T10",              # a debugger left in
+]
+ignore = ["E501"]       # the formatter owns line length
+
+[lint.mccabe]
+max-complexity = 15
+
+[lint.pylint]
+max-statements = 80
+
+# Debt: files written before these rules. Delete a line when its file is clean; add none.
+[lint.per-file-ignores]
+"bench/audio_bench.py" = ["PLR0915", "RUF015", "RUF059"]
+"bench/copy_speed.py" = ["RUF005", "RUF012"]
+"bench/run_bench.py" = ["SIM108"]
+"packaging/fetch_ffmpeg.py" = ["B007", "C901", "RUF005"]
+"underprint/audio.py" = ["RUF046", "RUF059"]
+"underprint/card.py" = ["B905"]
+"underprint/detect.py" = ["B905", "C901", "PLR0915", "RUF046"]
+"underprint/embed.py" = ["B905", "BLE001", "C901", "PLR0915", "SIM105"]
+"underprint/film.py" = ["B905"]
+"underprint/reference.py" = ["RUF005"]
+"underprint/video.py" = ["RUF046", "SIM105"]
+"underprint_app/child.py" = ["SIM105", "SIM115"]
+"underprint_app/engine.py" = ["C901"]
+"underprint_app/evidence.py" = ["B905", "RUF001"]
+"underprint_app/evidence_view.py" = ["B905", "BLE001", "C901", "PLR0915", "RUF001", "RUF005"]
+"underprint_app/fetch.py" = ["B018", "C901"]
+"underprint_app/jobs_page.py" = ["B008", "B905", "BLE001", "RUF001"]
+"underprint_app/main_window.py" = ["SIM105"]
+"underprint_app/mark_page.py" = ["B008", "BLE001", "PLR0915", "RUF001"]
+"underprint_app/model.py" = ["ERA001", "RUF001", "RUF005"]
+"underprint_app/prefs.py" = ["SIM108"]
+"underprint_app/report.py" = ["RUF001"]
+"underprint_app/runner.py" = ["B905", "BLE001", "SIM105"]
+"underprint_app/search.py" = ["BLE001", "C901", "PLR0915"]
+"underprint_app/selftest.py" = ["B905", "BLE001", "PLR0915"]
+"underprint_app/theme.py" = ["B905"]
+"underprint_app/trace_page.py" = ["B007", "B008", "BLE001", "PLR0915", "RUF001"]
+"underprint_app/update.py" = ["BLE001", "SIM115"]
+"underprint_app/viewer.py" = ["BLE001", "RUF001", "SIM105"]
+"underprint_app/widgets.py" = ["B008", "B905", "RUF001"]
+"tests/app/conftest.py" = ["RUF005"]
+"tests/app/fake_engine.py" = ["BLE001", "RUF059"]
+"tests/app/test_cancel.py" = ["RUF059"]
+"tests/app/test_decide.py" = ["F841", "RUF001"]
+"tests/app/test_evidence.py" = ["RUF001"]
+"tests/app/test_interrupted.py" = ["RUF005", "RUF059", "SIM105"]
+"tests/app/test_journey.py" = ["PLR0915"]
+"tests/app/test_mark_layout.py" = ["RUF059"]
+"tests/app/test_model.py" = ["RUF001"]
+"tests/app/test_queue.py" = ["RUF059"]
+"tests/app/test_quit.py" = ["B023"]
+"tests/app/test_report.py" = ["RUF005"]
+"tests/app/test_reserved_key.py" = ["RUF059"]
+"tests/app/test_search.py" = ["RUF005", "RUF059"]
+"tests/app/test_signature.py" = ["E731", "RUF059"]
+"tests/app/test_sound_switch.py" = ["E402", "RUF059"]
+"tests/app/test_trace_many.py" = ["RUF015", "RUF059"]
+"tests/app/test_trace_visual.py" = ["RUF015"]
+"tests/app/test_update_install.py" = ["E402", "E731", "RUF059", "SIM112"]
+"tests/app/test_viewer.py" = ["RUF001", "RUF005", "RUF012"]
+"tests/app/test_watch.py" = ["F401", "F811", "RUF059"]
+"tests/app/test_widgets.py" = ["RUF005"]
+"tests/test_audio.py" = ["RUF046"]
+"tests/test_card.py" = ["RUF005"]
+"tests/test_engine_api.py" = ["B905", "C901"]
+"tests/test_ffmpeg_filters.py" = ["RUF005"]
+"tests/test_film.py" = ["RUF046"]
+"tests/test_installer.py" = ["RUF059"]
+"tests/test_licences.py" = ["E731", "RUF059"]
+"tests/test_marking.py" = ["SIM115"]
+"tests/test_publish.py" = ["SIM115"]
+"tests/test_read_workers.py" = ["B905"]
+"tests/test_rebuild_from_archives.py" = ["RUF043", "RUF059"]
+"tests/test_reference.py" = ["RUF059"]
+"tests/test_sign_release.py" = ["E402", "RUF005"]
+"tests/test_sound.py" = ["B905", "RUF059"]
+"tests/test_sound_keys.py" = ["RUF005"]
+"tests/test_sound_trace.py" = ["B007"]
+"tools/check_public.py" = ["RUF005"]
+"tools/make_field_kit.py" = ["B905"]
+"tools/old_key_files.py" = ["E402"]
+"tools/screenshots.py" = ["E402", "PLR0915"]
+"bench/strength_grid.py" = ["E731"]
+"underprint_app/answer.py" = ["BLE001"]
+"underprint_app/thumbs.py" = ["BLE001"]
+"tests/test_detect_stops.py" = ["BLE001"]
+"tests/test_pipes.py" = ["BLE001"]
+"tests/test_time_placement.py" = ["E402"]
+"tools/field_test_trace.py" = ["E402"]
+"tools/search_timing.py" = ["E402"]
+"tools/sign_release.py" = ["E402"]
+"tools/trace_files.py" = ["BLE001", "E402"]
+"tools/verdict_snapshot.py" = ["E402"]

@@ -1,0 +1,663 @@
+# The search, its answer and the clean-up (fixed bugs put back): each mutant's tests must fail.
+# Run: tools/mutants.py S01 ...  old: the text replaced (exactly once in file).
+
+# ---- a job not checked or not read never lets the answer clear anyone
+
+[[mutant]]
+id = "S01"
+rule = "a job the search could not check clears nobody"
+bug = "a missing key file or a failed read no longer makes the search incomplete"
+file = "underprint_app/search.py"
+old = "    if any(unchecked(t) for t in tried):\n        return Answer.INCOMPLETE, None\n"
+new = ""
+tests = ["tests/app/test_unchecked_properties.py"]
+
+[[mutant]]
+id = "S02"
+rule = "too damaged only for our film, its picture confirmed"
+bug = "too little read beside another film is our damaged copy"
+file = "underprint_app/search.py"
+old = "damaged = next((t for t in tried if t.film is Film.SAME and t.verdict is Verdict.NOT_ENOUGH), None)"
+new = "damaged = next((t for t in tried if t.verdict is Verdict.NOT_ENOUGH), None)"
+tests = ["tests/app/test_unchecked_properties.py"]
+
+[[mutant]]
+id = "S03"
+rule = "a job the search could not check clears nobody"
+bug = "a read of too little hides a job that was never checked"
+file = "underprint_app/search.py"
+old = "    blocked = next((t for t in tried if t.film in (Film.SAME, Film.UNKNOWN) and original_gap(t)), None)\n"
+new = "    damaged = next((t for t in tried if t.film is Film.SAME and t.verdict is Verdict.NOT_ENOUGH), None)\n    if damaged:\n        return Answer.DAMAGED, damaged\n    blocked = next((t for t in tried if t.film in (Film.SAME, Film.UNKNOWN) and original_gap(t)), None)\n"
+tests = ["tests/app/test_unchecked_properties.py"]
+
+[[mutant]]
+id = "S04"
+rule = "a job whose film lined up and was never read is never 'not our film'"
+bug = "such a job falls through to 'not our film'"
+file = "underprint_app/search.py"
+old = "    if any(not_read(t) for t in tried):  # its film lined up, its mark was never read: not checked\n        return Answer.INCOMPLETE, None\n"
+new = ""
+tests = ["tests/app/test_unchecked_properties.py::test_decide_never_clears_a_job_it_could_not_check_whatever_rows_it_is_given"]
+
+[[mutant]]
+id = "S05"
+rule = "being one job's source never stops the other jobs being read"
+bug = "a file that is a job's source is not searched in the other jobs"
+file = "underprint_app/search.py"
+old = "    loaded = [j for j in loaded if j.m.source_sha256 != h]\n"
+new = "    loaded = [j for j in loaded if j.m.source_sha256 != h and not sources]\n"
+tests = ["tests/app/test_unchecked_properties.py::test_a_job_not_checked_or_not_read_never_lets_the_answer_clear_anyone"]
+
+[[mutant]]
+id = "S06"
+rule = "the source file clears nobody while a job could not be checked"
+bug = "the source file 'carries no one's mark' beside a missing key file"
+file = "underprint_app/answer.py"
+old = "                if gaps\n                else \"Byte-for-byte the source file. The hidden mark of \""
+new = "                if False\n                else \"Byte-for-byte the source file. The hidden mark of \""
+tests = ["tests/app/test_unchecked_properties.py::test_a_job_not_checked_or_not_read_never_lets_the_answer_clear_anyone"]
+
+[[mutant]]
+id = "S07"
+rule = "an incomplete answer leads with what the jobs it checked found"
+bug = "the jobs it checked are left out of an incomplete answer"
+file = "underprint_app/answer.py"
+old = "    ok = [t for t in rows if not (unchecked(t) or not_read(t))]\n"
+new = "    ok = []\n"
+tests = ["tests/app/test_unchecked_properties.py::test_a_job_not_checked_or_not_read_never_lets_the_answer_clear_anyone"]
+
+# ---- nobody named from a shared hash; the job order never decides
+
+[[mutant]]
+id = "S08"
+rule = "nobody is named from a hash two people share"
+bug = "identical bytes issued to two people name whichever comes first"
+file = "underprint_app/search.py"
+old = "    if len(people) > 1:\n"
+new = "    if False:\n"
+tests = ["tests/app/test_identical_order_properties.py::test_the_hash_names_one_person_or_nobody_and_never_by_the_order_of_the_jobs"]
+
+[[mutant]]
+id = "S09"
+rule = "the order of the jobs never changes the answer or the person named"
+bug = "the exact-copy step stops at the first job with a hit"
+file = "underprint_app/search.py"
+old = "    hits = [(j, r) for j in loaded for r in j.m.recipients if r.sha256 == h]\n"
+new = "    hits = next(([(j, r) for r in j.m.recipients if r.sha256 == h] for j in loaded if any(r.sha256 == h for r in j.m.recipients)), [])\n"
+tests = ["tests/app/test_identical_order_properties.py::test_the_hash_names_one_person_or_nobody_and_never_by_the_order_of_the_jobs"]
+
+[[mutant]]
+id = "S10"
+rule = "the order of the jobs never changes the answer or the person named"
+bug = "the first job's source answers before every job's copies are compared"
+file = "underprint_app/search.py"
+old = "    exact = _exact(loaded, h, req, suspect)  # every job's issued copies, whichever job comes first\n"
+new = "    exact = None if loaded[0].m.source_sha256 == h else _exact(loaded, h, req, suspect)\n"
+tests = ["tests/app/test_identical_order_properties.py::test_the_hash_names_one_person_or_nobody_and_never_by_the_order_of_the_jobs"]
+
+[[mutant]]
+id = "S11"
+rule = "every job whose source the file is says 'source file'"
+bug = "only the first such job is named its source"
+file = "underprint_app/search.py"
+old = "Tried(j.job.manifest, j.m.job, by_hash=ByHash.SOURCE) for j in loaded if j.m.source_sha256 == h\n"
+new = "Tried(j.job.manifest, j.m.job, by_hash=ByHash.SOURCE) for j in loaded[:1] if j.m.source_sha256 == h\n"
+tests = ["tests/app/test_identical_order_properties.py::test_the_hash_names_one_person_or_nobody_and_never_by_the_order_of_the_jobs"]
+
+[[mutant]]
+id = "S12"
+rule = "beside an exact copy, every other job of its film says 'same film'"
+bug = "the other jobs of an exact copy's film say 'different file'"
+file = "underprint_app/search.py"
+old = "    return ByHash.SAME_SOURCE if film is not None and j.m.source_sha256 == film else None\n"
+new = "    return None\n"
+tests = ["tests/app/test_identical_order_properties.py::test_beside_an_exact_copy_every_other_job_of_its_film_says_same_film"]
+
+[[mutant]]
+id = "S13"
+rule = "the engine says 'exact copy' only for a hash one person holds"
+bug = "a file identical to several issued copies is named as the first (duplicate-hash safety)"
+file = "underprint/detect.py"
+old = "    if len(same) == 1:\n        meter.finish()\n"
+new = "    if same:\n        meter.finish()\n"
+tests = ["tests/app/test_identical_order_properties.py::test_the_engine_says_exact_copy_only_for_a_hash_one_person_holds"]
+
+# ---- clean-up removes or offers only what the run proves its own
+
+[[mutant]]
+id = "S14"
+rule = "a file is a run's own only by its id"
+bug = "a file that merely contains the run id is taken for the run's"
+file = "underprint_app/runner.py"
+old = "path.read_bytes().strip() == run.encode(\"ascii\")"
+new = "run.encode(\"ascii\") in path.read_bytes()"
+tests = ["tests/app/test_owned_properties.py"]
+
+[[mutant]]
+id = "S15"
+rule = "a file is a run's own only by its id"
+bug = "any text is taken for a run id"
+file = "underprint_app/runner.py"
+old = "    if not isinstance(run, str) or not RUN_ID.fullmatch(run):\n        return False\n"
+new = "    if not isinstance(run, str):\n        return False\n"
+tests = ["tests/app/test_owned_properties.py::test_a_file_is_a_runs_own_only_by_its_id"]
+
+[[mutant]]
+id = "S16"
+rule = "clean-up hands over exactly the run's own files"
+bug = "every file at the run's names is offered"
+file = "underprint_app/runner.py"
+old = "        for p in (name, name.with_name(f\"{name.name}.{run}.{staged}\")):\n            if owned(p, run):\n"
+new = "        for p in (name, name.with_name(f\"{name.name}.{run}.{staged}\")):\n            if p.exists():\n"
+tests = ["tests/app/test_owned_properties.py::test_a_runs_clean_up_hands_over_exactly_its_own_files_each_proved_as_it_is_handed"]
+
+[[mutant]]
+id = "S17"
+rule = "each file is proved the run's as it is handed over"
+bug = "the files are proved once, when the listing begins"
+file = "underprint_app/runner.py"
+old = "    for name, staged in names:\n        for p in (name, name.with_name(f\"{name.name}.{run}.{staged}\")):\n            if owned(p, run):\n                yield p\n"
+new = "    for p in [p for name, staged in names for p in (name, name.with_name(f\"{name.name}.{run}.{staged}\")) if owned(p, run)]:\n        yield p\n"
+tests = ["tests/app/test_owned_properties.py::test_a_runs_clean_up_hands_over_exactly_its_own_files_each_proved_as_it_is_handed"]
+
+[[mutant]]
+id = "S18"
+rule = "a key file is reported kept only when it loads as this job's"
+bug = "a reserved, unfilled key name is reported as a kept key"
+file = "underprint_app/runner.py"
+old = "Kept(key if _usable_key(key, job.job) else None"
+new = "Kept(key if key.is_file() else None"
+tests = ["tests/app/test_owned_properties.py::test_after_a_stop_only_a_published_copy_or_this_jobs_key_file_is_reported_kept"]
+
+[[mutant]]
+id = "S19"
+rule = "a copy is reported kept only when it is not the run's own reservation"
+bug = "a copy's name reserved and never filled is reported as a kept copy"
+file = "underprint_app/runner.py"
+old = "        if p.is_file() and p.stat().st_size > 0 and not owned(p, job.run_id):\n"
+new = "        if p.is_file() and p.stat().st_size > 0:\n"
+tests = ["tests/app/test_owned_properties.py::test_after_a_stop_only_a_published_copy_or_this_jobs_key_file_is_reported_kept"]
+
+[[mutant]]
+id = "S20"
+rule = "at launch only a dead render's files are offered"
+bug = "every recorded render is taken for dead, a running one too"
+file = "underprint_app/runner.py"
+old = "        recs.append((path, rec, _running(rec)))\n"
+new = "        recs.append((path, rec, False))\n"
+tests = ["tests/app/test_owned_properties.py::test_at_launch_only_dead_renders_files_are_offered_each_by_its_own_run"]
+
+[[mutant]]
+id = "S21"
+rule = "at launch only a dead render's files are offered"
+bug = "a dead render sharing a job and folder with a running one has its files offered"
+file = "underprint_app/runner.py"
+old = "            if {(rec[\"job\"], rec[\"copies_dir\"]), (rec[\"job\"], rec[\"keys_dir\"])} & busy:\n                continue\n"
+new = ""
+tests = ["tests/app/test_owned_properties.py::test_at_launch_only_dead_renders_files_are_offered_each_by_its_own_run"]
+
+# ---- never stronger than the bound, never "1 in 1", one figure everywhere
+
+[[mutant]]
+id = "S22"
+rule = "the odds shown are never stronger than the bound"
+bug = "a power of ten rounded to the nearest: 10^-15.6 shown as 1 in 10^16"
+file = "underprint_app/model.py"
+old = "str(math.floor(-log10_bound))"
+new = "str(round(-log10_bound))"
+tests = ["tests/app/test_odds_properties.py::test_the_odds_shown_are_never_stronger_than_the_bound_and_never_one_in_one"]
+
+[[mutant]]
+id = "S23"
+rule = "the odds never read '1 in 1'"
+bug = "bounds between -0.30103 and -0.3 shown as 1 in 1"
+file = "underprint_app/model.py"
+old = "    if log10_bound >= -math.log10(2):"
+new = "    if log10_bound >= -0.3:"
+tests = ["tests/app/test_odds_properties.py::test_the_odds_shown_are_never_stronger_than_the_bound_and_never_one_in_one"]
+
+[[mutant]]
+id = "S24"
+rule = "the odds shown are never stronger than the bound"
+bug = "1 in 7.6 million shown as 1 in 8 million"
+file = "underprint_app/model.py"
+old = "            return f\"1 in {math.floor(odds / size):,} {word}\""
+new = "            return f\"1 in {round(odds / size):,} {word}\""
+tests = ["tests/app/test_odds_properties.py::test_the_odds_shown_are_never_stronger_than_the_bound_and_never_one_in_one"]
+
+[[mutant]]
+id = "S25"
+rule = "the card's odds are the weakest named person's"
+bug = "two people named on the strongest one's odds"
+file = "underprint_app/answer.py"
+old = "    weakest = max(r.log10_bound for r in named)"
+new = "    weakest = min(r.log10_bound for r in named)"
+tests = ["tests/app/test_odds_properties.py::test_each_person_named_has_one_figure_in_the_card_the_chart_and_the_report"]
+
+[[mutant]]
+id = "S26"
+rule = "card, chart and report show one figure per person"
+bug = "the PDF table shows the uncounted bound"
+file = "underprint_app/report.py"
+old = "<td class='n'>{odds_text(counted(t, s.log10_bound))}</td>"
+new = "<td class='n'>{odds_text(s.log10_bound)}</td>"
+tests = ["tests/app/test_odds_properties.py::test_each_person_named_has_one_figure_in_the_card_the_chart_and_the_report"]
+
+[[mutant]]
+id = "S27"
+rule = "card, chart and report show one figure per person"
+bug = "the chart shows each person's uncounted bound beside the card's counted one"
+file = "underprint_app/evidence.py"
+old = "            odds_text(counted(o, r.log10_bound)),\n"
+new = "            odds_text(r.log10_bound),\n"
+tests = ["tests/app/test_odds_properties.py::test_each_person_named_has_one_figure_in_the_card_the_chart_and_the_report"]
+
+[[mutant]]
+id = "S28"
+rule = "the bench table never states a bound tighter than measured"
+bug = "10^-25.6 written 10^-26 in the table of docs/DETAILS.md"
+file = "bench/strength_table.py"
+old = "    return f\"10^{math.ceil(log10_bound)}\""
+new = "    return f\"10^{round(log10_bound)}\""
+tests = ["tests/app/test_odds_properties.py::test_the_bench_table_never_states_a_bound_tighter_than_measured"]
+
+# ---- one job's trouble stays that job's
+
+[[mutant]]
+id = "S29"
+rule = "a fault in one job's mark read is that job's alone"
+bug = "a fault nobody foresaw (TypeError from one key file) stops the whole search"
+file = "underprint_app/search.py"
+old = "        except Exception as e:  # a fault nobody foresaw: still this job's only, kept whole in the log"
+new = "        except ZeroDivisionError as e:  # a fault nobody foresaw: still this job's only, kept whole in the log"
+tests = ["tests/app/test_isolate_properties.py::test_a_fault_in_one_jobs_mark_read_is_that_jobs_alone"]
+
+[[mutant]]
+id = "S30"
+rule = "a failure in one job's film step is that job's alone"
+bug = "one job's film that cannot be measured stops the search"
+file = "underprint_app/search.py"
+old = "                j.film = self._measured(j)\n            except FAILURES as e:"
+new = "                j.film = self._measured(j)\n            except ZeroDivisionError as e:"
+tests = ["tests/app/test_isolate_properties.py::test_a_failure_in_one_jobs_film_step_is_that_jobs_alone"]
+
+[[mutant]]
+id = "S31"
+rule = "a cache that cannot be written never changes the answer"
+bug = "a full drive or a file where the cache folder should be stops the search"
+file = "underprint_app/search.py"
+old = "            _write(path, data)\n        except OSError as e:"
+new = "            _write(path, data)\n        except ZeroDivisionError as e:"
+tests = ["tests/app/test_isolate_properties.py::test_a_cache_that_cannot_be_written_never_changes_the_answer"]
+
+[[mutant]]
+id = "S32"
+rule = "a checks log that cannot be written never changes a verdict"
+bug = "a read-only keys folder stops the search"
+file = "underprint_app/search.py"
+old = "    except OSError as e:\n        return engine.trace_outcome(res, {}, 0, earlier, unread), ("
+new = "    except FileNotFoundError as e:\n        return engine.trace_outcome(res, {}, 0, earlier, unread), ("
+tests = ["tests/app/test_isolate_properties.py::test_a_checks_log_that_cannot_be_read_or_written_never_changes_a_verdict"]
+
+[[mutant]]
+id = "S33"
+rule = "a checks log that cannot be read never changes a verdict"
+bug = "a byte that is not UTF-8 in the log throws away an exact verdict"
+file = "underprint_app/search.py"
+old = "    except Exception:\n        earlier, unread = (), True"
+new = "    except FileNotFoundError:\n        earlier, unread = (), True"
+tests = ["tests/app/test_isolate_properties.py::test_a_checks_log_that_cannot_be_read_or_written_never_changes_a_verdict"]
+
+# ---- OTHERFILM: "not our film" only when nothing lines up; "same film" only when a picture matched
+
+[[mutant]]
+id = "S34"
+rule = "a job whose motion lines up is never another film"
+bug = "a picture check that fails rules out a film whose motion lines up"
+file = "underprint_app/search.py"
+old = "film=Film.SAME if pictures.get(film_key) else Film.UNKNOWN)"
+new = "film=Film.SAME if pictures.get(film_key) else Film.OTHER)"
+tests = ["tests/app/test_otherfilm_properties.py"]
+
+[[mutant]]
+id = "S35"
+rule = "one steady run of our film inside another file is never another film"
+bug = "8 s of our film inside a 200 s file is 'not our film'"
+file = "underprint_app/search.py"
+old = "        if film.enough(lineup, seen) or film.partial(lineup):\n"
+new = "        if film.enough(lineup, seen):\n"
+tests = ["tests/app/test_otherfilm_properties.py"]
+
+[[mutant]]
+id = "S36"
+rule = "a stretch that fits the film at more than one moment is never another film"
+bug = "an excerpt of a source that holds it twice is 'not our film'"
+file = "underprint_app/search.py"
+old = "        if lineup.ambiguous:  # it fits this film at more than one moment: never another film\n"
+new = "        if False:\n"
+tests = ["tests/app/test_otherfilm_properties.py"]
+
+[[mutant]]
+id = "S37"
+rule = "same film only when a picture check ran and matched"
+bug = "a job whose pictures were not looked at says 'the picture matches'"
+file = "underprint_app/search.py"
+old = "film=Film.SAME if pictures.get(film_key) else"
+new = "film=Film.SAME if pictures.get(film_key, True) else"
+tests = ["tests/app/test_otherfilm_properties.py", "tests/app/test_online_trace.py"]
+
+[[mutant]]
+id = "S38"
+rule = "same film only when a picture check ran and matched"
+bug = "a picture check that failed is taken for a match"
+file = "underprint_app/search.py"
+old = "    except FAILURES:\n        return False"
+new = "    except FAILURES:\n        return True"
+tests = ["tests/app/test_otherfilm_properties.py"]
+
+[[mutant]]
+id = "S39"
+rule = "another film only when what was seen tells films apart"
+bug = "a still, a short clip or a repeating film is 'not our film' (a film that repeats itself)"
+file = "underprint_app/search.py"
+old = "film=Film.OTHER if telling[seen.fps] else Film.UNKNOWN"
+new = "film=Film.OTHER"
+tests = ["tests/app/test_otherfilm_properties.py"]
+
+[[mutant]]
+id = "S40"
+rule = "a stretch of our film of SHORTEST_S or more is never another film"
+bug = "a 10 s floor for a steady run: a 7 s stretch is 'not our film'"
+file = "underprint/film.py"
+old = "PARTIAL_S = 5.9  #"
+new = "PARTIAL_S = 10.0  #"
+tests = ["tests/app/test_otherfilm_properties.py"]
+
+# ---- decisions rest on the files' bytes now
+
+[[mutant]]
+id = "S44"
+rule = "a film's track is kept only when it is the job's own film"
+bug = "the track of an original that differs is kept under the job's film"
+file = "underprint_app/search.py"
+old = "        if not j.differs:\n            self._memo.put_track"
+new = "        if True:\n            self._memo.put_track"
+tests = ["tests/app/test_search.py", "tests/app/test_decide.py"]
+
+# ---- ATTRIB: "relink the original" only when the original is the gap
+
+[[mutant]]
+id = "S45"
+rule = "a failure is the original's only by the file it carries"
+bug = "a failure whose message holds the original's path is put down to the original"
+file = "underprint_app/search.py"
+old = "(about is None or Path(about) != j.original)"
+new = "(about is None or Path(about) != j.original) and str(j.original) not in str(e)"
+tests = ["tests/app/test_attrib_properties.py::test_a_film_that_cannot_be_measured_asks_for_another_unless_no_film_would_help"]
+
+[[mutant]]
+id = "S46"
+rule = "a named engine failure not about the original keeps its own sentence"
+bug = "a filter this ffmpeg lacks is answered 'relink the original'"
+file = "underprint_app/search.py"
+old = "        isinstance(e, EngineError) and (about"
+new = "        False and (about"
+tests = ["tests/app/test_attrib_properties.py::test_a_film_that_cannot_be_measured_asks_for_another_unless_no_film_would_help"]
+
+[[mutant]]
+id = "S48"
+rule = "only a gap an original fills asks for one"
+bug = "every job with no track is 'original missing', a filter it lacks too"
+file = "underprint_app/search.py"
+old = "            gap = j.problem.kind in ORIGINAL_GAPS"
+new = "            gap = True"
+tests = ["tests/app/test_attrib_properties.py"]
+
+[[mutant]]
+id = "S49"
+rule = "each job not checked is told its own way back"
+bug = "a damaged key file, its film never looked at, is told to plug in its drive"
+file = "underprint_app/answer.py"
+old = "        and t.problem is not None\n        and t.problem.kind not in"
+new = "        and t.problem is not None\n        and t.film is not None\n        and t.problem.kind not in"
+tests = ["tests/app/test_attrib_properties.py::test_each_job_that_could_not_be_checked_is_told_its_own_way_back_or_counted"]
+
+[[mutant]]
+id = "S50"
+rule = "each job not checked is told its own way back or counted"
+bug = "a third job's own sentence is dropped"
+file = "underprint_app/answer.py"
+old = "                + ([f\"And {len(own) - 2} more.\"] if len(own) > 2 else [])\n"
+new = "                + []\n"
+tests = ["tests/app/test_attrib_properties.py::test_each_job_that_could_not_be_checked_is_told_its_own_way_back_or_counted"]
+
+[[mutant]]
+id = "S51"
+rule = "the drive advice appears exactly when some job needs its drive"
+bug = "once one job has its own sentence, the job on an unplugged drive is told nothing"
+file = "underprint_app/answer.py"
+old = "                    if len(own) < len(gaps)\n"
+new = "                    if not own\n"
+tests = ["tests/app/test_attrib_properties.py::test_each_job_that_could_not_be_checked_is_told_its_own_way_back_or_counted"]
+
+[[mutant]]
+id = "S52"
+rule = "a key file that cannot be opened is never told it cannot be written"
+bug = "a key file this user may not read is answered 'choose a folder you can write to'"
+file = "underprint_app/search.py"
+old = "    if isinstance(\n        e, OSError\n    ):"
+new = "    if isinstance(\n        e, KeyError\n    ):"
+tests = ["tests/app/test_attrib_properties.py::test_a_key_file_that_cannot_be_opened_is_never_told_it_cannot_be_written"]
+
+# ---- TESTED only for settings the current bench passed in every case
+
+[[mutant]]
+id = "S53"
+rule = "TESTED means every bench case passed"
+bug = "a setting with a failed bench case reads TESTED"
+file = "underprint_app/model.py"
+old = "    return mark_bench(alpha, seg_seconds, tiles) == \"\"\n"
+new = "    return mark_bench(alpha, seg_seconds, tiles) is not None\n"
+tests = ["tests/app/test_tested_properties.py"]
+
+[[mutant]]
+id = "S54"
+rule = "TESTED means every case of the current bench passed"
+bug = "the classic pattern, which names nobody from a 2 s clip, reads TESTED"
+file = "underprint_app/model.py"
+old = "    | {(a, 1.0, 2): CLASSIC_SHORT for a, _, _ in MARK_STRENGTHS}\n"
+new = "    | {(a, 1.0, 2): \"\" for a, _, _ in MARK_STRENGTHS}\n"
+tests = ["tests/app/test_tested_properties.py"]
+
+# ---- REFOPEN (the part reached without the window): a killed Make Evidence's file is removed, nothing else
+
+[[mutant]]
+id = "S55"
+rule = "the sweep removes only a half-written evidence of this job"
+bug = "any .tmp after the job's evidence name is removed"
+file = "underprint/forensic.py"
+old = "\"[.][0-9a-f]{8}[.]tmp\""
+new = "\"[.].*[.]tmp\""
+tests = ["tests/test_evidence_sweep_properties.py"]
+
+[[mutant]]
+id = "S56"
+rule = "the sweep removes only a half-written evidence of this job"
+bug = "a name that merely starts like the half-written file is removed"
+file = "underprint/forensic.py"
+old = "            if left.fullmatch(q.name):"
+new = "            if left.match(q.name):"
+tests = ["tests/test_evidence_sweep_properties.py"]
+
+[[mutant]]
+id = "S57"
+rule = "a half-written evidence is removed by the next Make Evidence"
+bug = "the sweep matches no file: the half-written file stays for good"
+file = "underprint/forensic.py"
+old = "\"[.][0-9a-f]{8}[.]tmp\""
+new = "\"[.][0-9a-f]{8}[.]tmp[.]\""
+tests = ["tests/test_evidence_sweep_properties.py"]
+
+# ---- WORDS (pure parts): the card holds what the answer holds
+
+[[mutant]]
+id = "S58"
+rule = "every answer carries the suspect's own SHA-256"
+bug = "an exact copy's answer leaves out the file's fingerprint"
+file = "underprint_app/search.py"
+old = "        return replace(exact, tried=exact.tried + tuple(unread), suspect_sha256=h)\n"
+new = "        return replace(exact, tried=exact.tried + tuple(unread))\n"
+tests = ["tests/app/test_identical_order_properties.py::test_the_hash_names_one_person_or_nobody_and_never_by_the_order_of_the_jobs"]
+
+[[mutant]]
+id = "S59"
+rule = "an answer about our film names every job made from it"
+bug = "the answer names only the job it comes from"
+file = "underprint_app/answer.py"
+old = "    if len(same) > 1:\n"
+new = "    if False:\n"
+tests = ["tests/app/test_unchecked_properties.py::test_an_answer_about_our_film_names_every_job_made_from_it"]
+
+[[mutant]]
+id = "S60"
+rule = "every job asked about is listed once"
+bug = "a job whose key file is missing is left out of the list"
+file = "underprint_app/search.py"
+old = "    rows = sources + tuple(tried[id(j)] for j in order) + tuple(unread)\n"
+new = "    rows = sources + tuple(tried[id(j)] for j in order)\n"
+tests = ["tests/app/test_unchecked_properties.py::test_a_job_not_checked_or_not_read_never_lets_the_answer_clear_anyone"]
+
+[[mutant]]
+id = "S62"
+rule = "a film online is deleted only once the evidence there is read back whole"
+bug = "evidence of the right size is taken for whole"
+file = "underprint_app/vault.py"
+old = "        if old_films:\n            self._prove_evidence(j, m)\n"
+new = ""
+tests = ["tests/app/test_vault.py::test_damaged_evidence_online_never_costs_a_job_its_film"]
+
+[[mutant]]
+id = "S63"
+rule = "a small copy here goes only for evidence that opens here"
+bug = "evidence online is taken without bringing it here"
+file = "underprint_app/vault.py"
+old = "        if j.manifest.is_relative_to(self.req.folder) and m.reference is None:"
+new = "        if True:"
+tests = ["tests/app/test_vault.py::test_a_small_copy_here_goes_only_for_evidence_that_is_here"]
+
+[[mutant]]
+id = "S64"
+rule = "evidence made here goes to the other computers when the one online is no good"
+bug = "damaged evidence online is taken for the job's own"
+file = "underprint_app/vault.py"
+old = "                and theirs.evidence[\"sha256\"] != no_good\n"
+new = ""
+tests = ["tests/app/test_vault.py::test_evidence_made_here_replaces_what_is_no_good_online"]
+
+[[mutant]]
+id = "S65"
+rule = "a film copy online goes only if it opens with the key of the job that names it"
+bug = "the key file's word is taken for it"
+file = "underprint_app/vault.py"
+old = "            if self.there[name].size\n            and sealed.begins(reference.KIND, self.bucket.begins(name, sealed.FIRST), m.key)\n"
+new = ""
+tests = ["tests/app/test_vault.py::test_a_film_copy_online_goes_only_if_it_opens_with_the_key_of_the_job_that_names_it"]
+
+[[mutant]]
+id = "S66"
+rule = "only a file that opens as the job's evidence goes online"
+bug = "any file the key file names, with its size, goes"
+file = "underprint_app/vault.py"
+old = "            forensic.read(data, m, path)  # a key file can be edited to name any file beside it\n"
+new = ""
+tests = ["tests/app/test_vault.py::test_a_key_file_that_names_another_file_as_its_evidence_sends_nothing"]
+
+[[mutant]]
+id = "S67"
+rule = "after a download, a small copy goes only if it is this job's"
+bug = "the file the key file names is deleted"
+file = "underprint_app/vault.py"
+old = "        if small and forensic.is_small_copy(small, m.key):\n"
+new = "        if small:\n"
+tests = ["tests/app/test_vault.py::test_a_download_costs_nobody_a_file_named_as_the_small_copy"]
+
+[[mutant]]
+id = "S68"
+rule = "the same evidence keeps the name it has on this computer"
+bug = "it is named as on the other computer, where nothing is"
+file = "underprint_app/vault.py"
+old = "                    theirs.evidence, new = old, theirs\n"
+new = "                    pass\n"
+tests = ["tests/app/test_vault.py::test_a_new_name_for_evidence_on_one_computer_costs_no_other_its_own"]
+
+[[mutant]]
+id = "S69"
+rule = "a film copy online goes only once the job's evidence there opens with its key"
+bug = "evidence with the right SHA-256 is taken for the job's"
+file = "underprint_app/vault.py"
+old = "            forensic.read(back.read_bytes(), m, back)\n"
+new = ""
+tests = ["tests/app/test_vault.py::test_a_film_copy_online_outlives_evidence_that_is_another_jobs"]
+
+[[mutant]]
+id = "S70"
+rule = "the old evidence goes only once the key file names the new one"
+bug = "it goes first"
+file = "underprint_app/vault.py"
+old = "            if evidence is not None:\n                _place(j.manifest, new, evidence)\n"
+new = "            if gone:\n                gone.unlink()\n            if evidence is not None:\n                _place(j.manifest, new, evidence)\n"
+tests = ["tests/app/test_vault.py::test_a_key_file_that_cannot_be_written_keeps_its_evidence"]
+
+[[mutant]]
+id = "S71"
+rule = "a key file changed during a download keeps the change"
+bug = "the one read before the download is saved"
+file = "underprint_app/vault.py"
+old = "                _place(Path(manifest), now, new)\n"
+new = "                _place(Path(manifest), m, new)\n"
+tests = ["tests/app/test_vault.py::test_a_key_file_changed_during_a_download_keeps_the_change"]
+
+[[mutant]]
+id = "S72"
+rule = "evidence brought here never replaces the evidence of another copy of the key file"
+bug = "it is written over the file of that name"
+file = "underprint_app/vault.py"
+old = "        made = forensic.free_place(manifest, m.evidence[\"file\"])\n"
+new = "        made = there\n"
+tests = ["tests/app/test_vault.py::test_a_download_for_one_copy_of_a_key_file_costs_no_other_copy_its_evidence"]
+
+[[mutant]]
+id = "S73"
+rule = "the evidence checked is the evidence sent"
+bug = "the file is opened again to be sent"
+file = "underprint_app/vault.py"
+old = "        self.bucket.upload(name, data, tick,"
+new = "        data = path.read_bytes()\n        self.bucket.upload(name, data, tick,"
+tests = ["tests/app/test_vault.py::test_the_evidence_checked_is_the_evidence_sent"]
+
+[[mutant]]
+id = "S74"
+rule = "evidence online is taken only if it opens with the job's key"
+bug = "its SHA-256 is enough"
+file = "underprint_app/vault.py"
+old = "            forensic.load(j.manifest, replace(theirs, evidence=field | {\"file\": new.name}))\n"
+new = ""
+tests = ["tests/app/test_vault.py::test_evidence_online_that_is_another_jobs_is_not_taken"]
+
+[[mutant]]
+id = "S75"
+rule = "a download whose key file can't be saved leaves nothing behind"
+bug = "the evidence stays, and no key file names it"
+file = "underprint_app/vault.py"
+old = "        if made:\n            made.unlink(missing_ok=True)  # no key file names it\n"
+new = ""
+tests = ["tests/app/test_vault.py::test_a_download_for_one_copy_of_a_key_file_costs_no_other_copy_its_evidence"]
+
+[[mutant]]
+id = "S76"
+rule = "a file another program holds does not stop a sync"
+bug = "it does"
+file = "underprint_app/vault.py"
+old = "    except OSError:  # another program holds it\n        here = False\n"
+new = "    except OSError:  # another program holds it\n        raise\n"
+tests = ["tests/app/test_vault.py::test_a_file_another_program_holds_is_passed_by"]

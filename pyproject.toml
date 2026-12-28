@@ -1,0 +1,42 @@
+[project]
+name = "underprint"
+license = "AGPL-3.0-only"
+license-files = ["LICENSE"]
+dynamic = ["version"]            # underprint/__init__.py: __version__
+requires-python = ">=3.13,<3.15"   # Windows builds use 3.14, macOS builds 3.13
+dependencies = [
+    "cryptography>=51.0.1",
+    "numpy>=2.5.5",
+    "opencv-python>=5.1.0.95",
+    "pillow>=13.0.0",
+    "pyside6-essentials>=6.8",
+    "scipy>=1.18.1",
+]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "underprint/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["underprint", "underprint_app"]
+
+[dependency-groups]
+dev = [
+    "hypothesis>=6.170.36",
+    "pyinstaller>=6.22.3",
+    "pytest>=9.2.0",
+    "pytest-qt>=4.5.0",
+    "pytest-xdist>=3.9.0",
+    "pyyaml>=6.0",
+    "ruff>=0.17.6",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+markers = [
+    "slow: encodes test films with ffmpeg, renders copies or traces; the fast lane is -m \"not slow\"",
+]
