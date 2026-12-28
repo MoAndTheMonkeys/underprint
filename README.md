@@ -4,7 +4,7 @@
 A separate copy of your film for each person, with a hidden mark that leads back to them.</p>
 <p align="center"><a href="https://github.com/MoAndTheMonkeys/underprint/releases/latest"><b>Download for Windows or Mac</b></a> &nbsp;·&nbsp; <a href="docs/QUICKSTART.md">Quick start</a> &nbsp;·&nbsp; <a href="docs/DETAILS.md">Full details</a></p>
 
-https://github.com/user-attachments/assets/473c7eb0-b500-498a-988d-5c5527348fc9
+https://github.com/user-attachments/assets/9ac1b570-e3c8-4cf3-9c75-fb80482bd3b3
 
 ## Highlights
 
