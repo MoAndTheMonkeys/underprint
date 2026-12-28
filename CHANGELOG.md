@@ -2,9 +2,13 @@
 
 Each version's section is also the text of its GitHub Release (`tools/release_notes.py`), and what the app shows under What's New (`underprint_app/changelog.py`).
 
-## 0.16.1 (28 December 2026)
+## 0.16.2 (28 December 2026)
 
-A new licence, and fixes. Copies are made and traced as in 0.16.0.
+**Before you update:**
+- **Does your 0.15 or 0.16 still show a stopped render from before 0.15?** Finish or remove it and open the app once more first. Otherwise this version starts with an empty job list, and you add the key files back as below.
+- **Coming from a version before 0.15.0?** It cannot update itself. Note the keys folder in its Preferences, then install this one by hand from the Releases page. It starts with an empty job list and your key files stay where they are: choose **Add from Manifest** on the Jobs page and pick them.
+
+**What is new:** a new licence, and fixes. Copies are made and traced as in 0.16.0.
 
 - **Underprint is now free software,** under the GNU Affero General Public License, version 3. You may use, change and share it. Whoever shares a changed version, or runs one for others over a network, gives them its source under the same licence. 0.16.0 and older keep the licence they came with.
 - **An update whose download breaks off says so.** A connection that failed part-way through the installer was reported as an installer that could not start. It now says to check the connection and try again.
@@ -12,8 +16,9 @@ A new licence, and fixes. Copies are made and traced as in 0.16.0.
 - **An update that can't be checked is not called unsigned.** When a release's signed list does not arrive whole or can't be read, it now says it could not be checked, and to try again later.
 - **Only a job's own files are ever deleted or sent.** Online, Underprint removes an old small copy of a film only when it opens with the key of the job that names it and the job's evidence there opens too, and a new sign-in takes only an empty bucket. On your computer, new evidence is never written over another file: it takes a free name. Only what opens as the job's evidence goes online.
 - **"The mark was read in 28 of those 28 seconds" of a 14-second clip** now says 14.
-- **Coming from a version before 0.15.0?** It cannot update itself: install the latest one by hand. First note the keys folder in its Preferences. Then install this one from the Releases page. It starts with an empty job list and your key files stay where they are: choose **Add from Manifest** on the Jobs page and pick them from that folder.
-- **Does your 0.15 or 0.16 still show a stopped render from before 0.15?** Finish or remove it and open the app once more before you update. Otherwise this version starts with an empty job list, and you add the key files back the same way.
+- **A smaller app, with every licence in it.** Parts of other projects' libraries that Underprint never used are gone, among them a second FFmpeg on the Mac. The licence texts that were missing are in the app, and a build now stops when one is.
+
+0.16.1 was built but never released.
 
 ## 0.16.0 (27 December 2026)
 

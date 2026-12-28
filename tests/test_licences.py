@@ -53,6 +53,9 @@ def bundle(tmp_path: Path, truncate: str | None = None) -> Path:
         (base / "licenses" / "ffmpeg-libraries.txt").write_bytes(fetch_ffmpeg.LIBRARY_NOTICES.read_bytes())
     if truncate != "python-libraries.txt":
         (base / "licenses" / "python-libraries.txt").write_text("OpenSSL", encoding="utf-8")
+    for name in ("library-notices.txt", "intel-ipp.txt"):
+        if truncate != name:
+            (base / "licenses" / name).write_bytes((ROOT / "packaging" / "licenses" / name).read_bytes())
     if truncate != "python":
         (base / "licenses" / "python").mkdir()
         (base / "licenses" / "python" / "LICENSE.txt").write_text("PSF", encoding="utf-8")
@@ -72,7 +75,9 @@ def test_the_frozen_self_test_fails_on_a_shortened_licence(tmp_path, short):
     assert not ok and short in detail
 
 
-@pytest.mark.parametrize("notices", ["ffmpeg-libraries.txt", "python-libraries.txt"])
+@pytest.mark.parametrize(
+    "notices", ["ffmpeg-libraries.txt", "python-libraries.txt", "library-notices.txt", "intel-ipp.txt"]
+)
 def test_the_frozen_self_test_fails_without_the_notices_of_libraries(tmp_path, notices):
     name, ok, detail = selftest.licence_files(bundle(tmp_path, truncate=notices))
     assert not ok and notices in detail

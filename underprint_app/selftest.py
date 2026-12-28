@@ -367,6 +367,7 @@ LIBRARIES = (
     "cryptography",
     "cffi",
     "pycparser",
+    "pyinstaller",
 )
 
 
@@ -384,6 +385,8 @@ def licence_files(base: Path | None = None) -> tuple[str, bool, str]:
             "licenses/python/LICENSE.txt",
             "licenses/python-libraries.txt",
             "licenses/ffmpeg-libraries.txt",
+            "licenses/library-notices.txt",
+            "licenses/intel-ipp.txt",
         )
         if not (base / w).is_file()
     ]

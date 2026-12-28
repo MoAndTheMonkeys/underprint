@@ -20,5 +20,7 @@ VSVersionInfo(ffi=FixedFileInfo(filevers=($v), prodvers=($v)),
 "@ | Set-Content packaging\build-assets\version_info.txt -Encoding utf8
 uv run pyinstaller --noconfirm --clean --log-level WARN --distpath dist --workpath build packaging\underprint.spec
 if ($LASTEXITCODE) { throw 'pyinstaller failed' }
+uv run python packaging\bundled.py dist\underprint   # every library has its licence in the app
+if ($LASTEXITCODE) { throw 'the app carries a library without its licence' }
 $iscc = if ($env:UNDERPRINT_ISCC) { @{ Iscc = $env:UNDERPRINT_ISCC } } else { @{} }   # the release pins its Inno Setup
 & packaging\make_installer.ps1 -Version $ver -SourceDir "$root\dist\underprint" -OutDir "$root\dist" @iscc
