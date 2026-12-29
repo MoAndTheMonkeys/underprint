@@ -524,3 +524,54 @@ def test_both_release_jobs_run_the_gate_on_the_programs_they_package():
         )
         build = next(i for i, r in enumerate(runs) if "build_win.ps1" in r or "build_mac.sh" in r)
         assert gate < build, job
+
+
+# ---------- a build tool whose server does not answer ----------
+
+
+def serve(monkeypatch, answers: dict):
+    """Stand in for the network: each address gives its bytes, or raises; the addresses asked for."""
+    asked = []
+
+    def get(url):
+        asked.append(url)
+        got = answers.get(url, OSError(104, "Connection reset by peer"))
+        if isinstance(got, Exception):
+            raise got
+        return got
+
+    monkeypatch.setattr(fetch_ffmpeg, "_get", get)
+    return asked
+
+
+NASM = "https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/nasm-2.16.03.tar.xz"
+NASM_TOO = "https://ftp.openbsd.org/pub/OpenBSD/distfiles/nasm-2.16.03.tar.xz"
+
+
+def test_every_build_tool_not_on_github_has_a_second_place_to_come_from():
+    for url, _ in fetch_ffmpeg.TOOLS.values():
+        places = fetch_ffmpeg.places(url)
+        assert places[0] == url and len({p.split("/")[2] for p in places}) == len(places)
+        assert len(places) == (1 if url.startswith("https://github.com/") else 2), url
+        assert all(p.startswith("https://") and p.endswith(url.rsplit("/", 1)[1]) for p in places)
+
+
+def test_a_tool_comes_from_the_second_place_when_the_first_does_not_answer(monkeypatch, tmp_path):
+    asked = serve(monkeypatch, {NASM_TOO: b"nasm"})
+    got = fetch_ffmpeg._download(NASM, hashlib.sha256(b"nasm").hexdigest(), tmp_path / "nasm")
+    assert got.read_bytes() == b"nasm" and asked == [NASM, NASM_TOO]
+
+
+@pytest.mark.parametrize("bad", [NASM, NASM_TOO])
+def test_another_file_from_either_place_is_refused(monkeypatch, tmp_path, bad):
+    serve(monkeypatch, {bad: b"something else"})
+    with pytest.raises(SystemExit, match="not the pinned"):
+        fetch_ffmpeg._download(NASM, hashlib.sha256(b"nasm").hexdigest(), tmp_path / "nasm")
+    assert not (tmp_path / "nasm").exists()
+
+
+def test_when_no_place_answers_each_is_named(monkeypatch, tmp_path):
+    serve(monkeypatch, {})
+    with pytest.raises(SystemExit) as e:
+        fetch_ffmpeg._download(NASM, "0" * 64, tmp_path / "nasm")
+    assert NASM in str(e.value) and NASM_TOO in str(e.value) and "reset by peer" in str(e.value)

@@ -395,6 +395,11 @@ TOOLS: dict[str, tuple[str, str]] = {
         "f81f5860666b0bc7d84baddefa60d1cb9fa6fceb2398cc3baca6afaa60266675",
     ),
 }
+MIRRORS = {  # a second place for the same file, when its own server does not answer: the SHA-256 decides
+    "https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/": "https://ftp.openbsd.org/pub/OpenBSD/distfiles/",
+    "https://ftp.gnu.org/pub/gnu/": "https://mirrors.kernel.org/gnu/",
+    "https://ftp.gnu.org/gnu/": "https://mirrors.kernel.org/gnu/",
+}
 _AUTOTOOLS = (
     "gperf",
     "m4",
@@ -613,15 +618,28 @@ def _get(url: str) -> bytes:
             "(--fetch-tools SYSTEM)"
         )
     req = urllib.request.Request(url, headers={"User-Agent": "underprint-build"})
-    with urllib.request.urlopen(req, timeout=600) as r:
+    with urllib.request.urlopen(req, timeout=60) as r:
         return r.read()
 
 
+def places(url: str) -> list[str]:
+    """Where a pinned file can come from: its own address, then its mirror's."""
+    return [url] + [to + url.removeprefix(at) for at, to in MIRRORS.items() if url.startswith(at)]
+
+
 def _download(url: str, sha256: str, dest: Path) -> Path:
-    data = _get(url)
+    failed = []
+    for place in places(url):
+        try:
+            data = _get(place)
+            break
+        except OSError as e:  # no answer, or cut off
+            failed.append(f"{place}: {e}")
+    else:
+        raise SystemExit("Could not be downloaded. Try again later.\n" + "\n".join(failed))
     got = hashlib.sha256(data).hexdigest()
     if got != sha256:
-        raise SystemExit(f"{url}: its SHA-256 is {got}, not the pinned {sha256}. Nothing was written.")
+        raise SystemExit(f"{place}: its SHA-256 is {got}, not the pinned {sha256}. Nothing was written.")
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_bytes(data)
     return dest
