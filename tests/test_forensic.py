@@ -452,6 +452,63 @@ def test_evidence_made_for_one_copy_of_a_key_file_costs_no_other_copy_its_own(ol
     assert forensic.load(man) and forensic.load(other)
 
 
+def two_copies(man):
+    """An older job's key file with its small copy, and a copy of that key file beside it."""
+    with_old_copy(man)
+    other = man.with_name("j as sent.manifest.json")
+    other.write_bytes(man.read_bytes())
+    return other
+
+
+@pytest.mark.parametrize("then", ["make", "trace"])
+def test_the_small_copy_stays_while_another_copy_of_the_key_file_needs_it(older, then):
+    """Both copies name the one small copy, and the film is gone: without it the other can never be measured."""
+    src, man, _ = older
+    other, small = two_copies(man), man.parent / "j.reference"
+    src.unlink()
+    forensic.make(man)
+    if then == "make":
+        forensic.make(man)
+    else:
+        forensic.find(man, Manifest.load(man), None, False, lambda s: None, None)
+    assert small.exists()
+    forensic.make(other)
+    assert forensic.load(man) and forensic.load(other) and not small.exists(), "nobody needs it now"
+
+
+def test_a_key_file_that_cannot_be_looked_at_keeps_the_small_copy(older, monkeypatch):
+    """Held by another program, it may be a copy that needs it."""
+    _, man, _ = older
+    other, real = two_copies(man), Manifest.load
+
+    def held(path):
+        if em.Path(path) == other:
+            raise PermissionError(13, "in use", str(path))
+        return real(path)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(Manifest, "load", staticmethod(held))
+        forensic.make(man)
+    assert (man.parent / "j.reference").exists()
+
+
+@pytest.mark.parametrize("what", ["another job", "damaged", "has its evidence"])
+def test_a_key_file_that_has_no_use_for_the_small_copy_does_not_keep_it(older, film, what):
+    _, man, _ = older
+    other = two_copies(man)
+    m = Manifest.load(other)
+    if what == "damaged":
+        other.write_text("{", encoding="utf-8")
+    elif what == "another job":  # it names the file, but cannot open it
+        m.key_hex = "09" * 32
+        m.save(other)
+    else:
+        m.evidence = forensic.write(film[2], man.parent / "sent.evidence", m.key)
+        m.save(other)
+    forensic.make(man)
+    assert not (man.parent / "j.reference").exists()
+
+
 def test_without_its_film_it_is_measured_from_the_small_copy(older):
     src, man, read = older
     with_old_copy(man)

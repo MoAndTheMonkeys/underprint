@@ -762,6 +762,18 @@ def test_a_key_file_that_names_another_file_as_its_evidence_sends_nothing(pc, fa
     assert not any(b"a private contract" in v for v in fake.objects.values())
 
 
+def test_a_download_leaves_the_small_copy_another_copy_of_the_key_file_needs(pc, tmp_path, monkeypatch):
+    pc.job()
+    pc.sync()
+    late = Computer(tmp_path / "late", pc.access)
+    path = late.older_job()
+    other = path.with_name("Film as sent.manifest.json")
+    other.write_bytes(path.read_bytes())
+    measures(monkeypatch, broken)
+    assert late.sync().saved == {path: Saved.COMPLETE}
+    assert forensic.load(path) and (late.keys / "Film.reference").exists()
+
+
 @pytest.mark.parametrize("file", ["notes.txt", "other.reference"])
 def test_a_download_costs_nobody_a_file_named_as_the_small_copy(pc, tmp_path, monkeypatch, file):
     pc.job()

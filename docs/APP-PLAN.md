@@ -25,7 +25,7 @@ from underprint.progress import Progress, Batch, Meter, Cancelled, CancelToken, 
 from underprint.embed import Settings, Manifest, embed, preview_card, card_level, output_names, sha256
 from underprint.embed import EVIDENCE_NOT_SAVED
 from underprint.forensic import Film, Status, status, make, measured, load, drop_small_copy, alone, measure, from_film
-from underprint.forensic import check_filters, free_place, is_evidence, is_small_copy, read   # what may be deleted, or replaced
+from underprint.forensic import check_filters, free_place, give_up_small_copy, is_evidence, read   # what may be deleted, or replaced
 from underprint.sealed import FIRST, begins   # whose a sealed file is, from its first FIRST bytes
 from underprint.reference import opened, sweep, pid_alive, KIND    # an older job's small copy of its film
 from underprint.detect import detect, Result, Evidence, mark_read, mark_given, recipient_code
@@ -65,6 +65,7 @@ free_place(manifest_path, name=None) -> Path        # where a job's evidence may
 read(data, m, path) -> Film                        # `load`, of bytes already read
 alone(manifest_path) -> ContextManager     # one process at a time changes a job's key file and evidence
 drop_small_copy(manifest_path)             # that copy, left because another program held it, once the evidence opens
+give_up_small_copy(path, key)              # that copy, unless another copy of the job's key file beside it still needs it
 measured(manifest_path, original=None, force=False, progress=None, log=..., cancel=None) -> (Film, own)
                                            # `make` for a trace: when it can't be saved, or with `force` for a film
                                            # that is not the job's own (own: False), it serves this trace only
