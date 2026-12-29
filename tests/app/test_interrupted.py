@@ -16,10 +16,13 @@ from test_quit import listed
 from underprint_app import mark_page, runner
 from underprint_app.model import MarkJob
 
+ENDED = []  # Windows gives the id of an ended process to a new one once nobody holds it
+
 
 def a_dead_pid() -> int:
     p = subprocess.Popen([sys.executable, "-c", "pass"])
     p.wait()
+    ENDED.append(p)
     return p.pid
 
 
