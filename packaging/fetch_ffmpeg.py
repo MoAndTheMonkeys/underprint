@@ -82,6 +82,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 import zlib
 from collections.abc import Callable
@@ -399,6 +400,8 @@ MIRRORS = {  # a second place for the same file, when its own server does not an
     "https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/": "https://ftp.openbsd.org/pub/OpenBSD/distfiles/",
     "https://ftp.gnu.org/pub/gnu/": "https://mirrors.kernel.org/gnu/",
     "https://ftp.gnu.org/gnu/": "https://mirrors.kernel.org/gnu/",
+    # Every release carries its sources: this one has the FFmpeg pinned here.
+    "https://ffmpeg.org/releases/": "https://github.com/MoAndTheMonkeys/underprint/releases/download/v0.16.2/",
 }
 _AUTOTOOLS = (
     "gperf",
@@ -666,6 +669,18 @@ def tar_sha256(archive: Path) -> str:
     return h.hexdigest()
 
 
+def _git_fetch(s: Source, repo: Path, tries: int = 3, wait_s: float = 20) -> None:
+    """The pinned commit, asked for again when the server does not answer or cuts it off."""
+    for left in reversed(range(tries)):
+        try:
+            _git("fetch", "-q", "--depth", "1", s.url, s.commit, cwd=repo)
+            return
+        except subprocess.CalledProcessError as e:
+            if not left:
+                raise SystemExit(f"{s.url}: could not be fetched in {tries} tries. {e.stderr}") from None
+            time.sleep(wait_s)
+
+
 def fetch_source(s: Source, out: Path) -> Path:
     """One pinned source into out/<s.asset>: a file only with its SHA-256, a git source only at its
     commit (fetched by that commit, checked again, packed with git archive, the tar checked by its
@@ -679,7 +694,7 @@ def fetch_source(s: Source, out: Path) -> Path:
     with tempfile.TemporaryDirectory(prefix="underprint-src-") as tmp:
         repo = Path(tmp)
         _git("init", "-q", cwd=repo)
-        _git("fetch", "-q", "--depth", "1", s.url, s.commit, cwd=repo)
+        _git_fetch(s, repo)
         got = _git("rev-parse", "FETCH_HEAD^{commit}", cwd=repo)
         if got != s.commit:
             raise SystemExit(
