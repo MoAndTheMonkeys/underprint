@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/images/icon.png" width="96" alt=""></p>
+<p align="center"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/images/icon.png"><img src="docs/images/icon-animated.svg" width="96" alt=""></picture></p>
 <h1 align="center">Underprint</h1>
 <p align="center"><b>Know whose copy leaked.</b><br>
 A separate copy of your film for each person, with a hidden mark that leads back to them.</p>

@@ -9,7 +9,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import (
     QColor,
     QDragEnterEvent,
@@ -600,13 +600,52 @@ class ActionBar(QFrame):
         self.detail.setVisible(bool(detail))
 
 
-def mark_label(px: int) -> QLabel:
-    """The app's mark as a picture `px` wide."""
-    lb = QLabel()
-    lb.setObjectName("Mark")
-    lb.setPixmap(theme.mark(px, max(1.0, QApplication.instance().devicePixelRatio())))
-    lb.setFixedSize(px, px)
-    return lb
+class Mark(QLabel):
+    """The app's mark, `px` wide. When it first shows, its eye looks once around the print and blinks."""
+
+    LOOKS = (
+        (0.18, 0, -24),
+        (0.28, 24, 0),
+        (0.38, 0, 24),
+        (0.48, -24, 0),
+        (0.58, 0, -24),
+        (0.70, 16.6, -11.5),
+    )
+    REST = LOOKS[-1][1:]
+    MOVE = 0.07  # the share of the four seconds one look takes
+    BLINK = (0.82, 0.85, 0.88)
+
+    def __init__(self, px: int):
+        super().__init__()
+        self.setObjectName("Mark")
+        self.px, self.dpr = px, max(1.0, QApplication.instance().devicePixelRatio())
+        self.setPixmap(theme.mark(px, self.dpr))
+        self.setFixedSize(px, px)
+        self.glance = QVariantAnimation(self, startValue=0.0, endValue=1.0, duration=4000)
+        self.glance.valueChanged.connect(self._draw)
+        self.glance.finished.connect(lambda: self.setPixmap(theme.mark(px, self.dpr)))
+        self.seen = False
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if not self.seen and not theme.calm():
+            self.glance.start()
+        self.seen = True
+
+    @classmethod
+    def eye_at(cls, t: float) -> tuple[float, float, float]:
+        """Where the eye is at `t` (0 to 1) of the glance, from its place, and how open its lid is."""
+        x, y = cls.REST
+        for end, to_x, to_y in cls.LOOKS:
+            part = min(1.0, max(0.0, (t - end + cls.MOVE) / cls.MOVE))
+            part = 1 - (1 - part) ** 3
+            x, y = x + (to_x - x) * part, y + (to_y - y) * part
+        shut, middle, opened = cls.BLINK
+        lid = 1 - 0.86 * max(0.0, 1 - abs(t - middle) / (opened - middle)) if shut < t < opened else 1.0
+        return x - cls.REST[0], y - cls.REST[1], lid
+
+    def _draw(self, t: float) -> None:
+        self.setPixmap(theme.mark_looking(self.px, self.dpr, *self.eye_at(t)))
 
 
 class PageBar(QFrame):
@@ -627,7 +666,7 @@ class PageBar(QFrame):
         nl = QHBoxLayout(name)
         nl.setContentsMargins(0, 0, 0, 0)
         nl.setSpacing(9)
-        nl.addWidget(mark_label(26))
+        nl.addWidget(Mark(26))
         nl.addWidget(label(app_title(), name="Wordmark"), 1)
         lay.addWidget(name)
         lay.addStretch(1)
@@ -697,7 +736,7 @@ class Sheet(QWidget):
             lb.setFixedWidth(card.width() - 44)
         self.text.setVisible(bool(text))
         if mark:
-            lay.addWidget(mark_label(64))
+            lay.addWidget(Mark(64))
         lay.addWidget(self.title)
         lay.addWidget(self.text)
         self.body, self._body_home = body, body.parentWidget() if body is not None else None
