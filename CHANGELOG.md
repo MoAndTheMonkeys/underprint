@@ -4,10 +4,11 @@ Each version's section is also the text of its GitHub Release (`tools/release_no
 
 ## 0.16.3 (29 December 2026)
 
-One fix, for jobs made by 0.15 or before. Copies are made and traced as in 0.16.2.
+A new logo, and a fix for jobs made by 0.15 or before. Copies are made and traced as in 0.16.2.
 
 **Coming from 0.16.0 or older?** Read "Before you update" under 0.16.2 first.
 
+- **Underprint has a new logo:** a fingerprint with one eye at its centre.
 - **An older job's saved film is kept while it is still needed.** When two copies of one old key file lay in the same folder, making the evidence for the first removed the small film copy both of them used, and the second could then be measured only from the original film. The small copy now stays until every copy of the key file has its evidence.
 
 ## 0.16.2 (28 December 2026)
