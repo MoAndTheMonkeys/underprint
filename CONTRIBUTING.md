@@ -4,7 +4,7 @@ Underprint is two parts in one repository: the engine (`underprint/`, marks copi
 
 ## Licence of what you send
 
-Underprint is under the GNU Affero General Public License, version 3 (`LICENSE`). A contribution comes under the same licence: by opening a pull request you say that it is yours to give and that you give it on those terms.
+Underprint is under the GNU Affero General Public License, version 3 (`LICENSE`), with the additional permission in `ADDITIONAL-PERMISSION.md`. A contribution comes under the same licence and permission: by opening a pull request you say that it is yours to give and that you give it on those terms.
 
 ## Set up
 
@@ -42,6 +42,7 @@ The engine surface the desktop app may call is the "Engine contract" in `docs/AP
 
 ## Build
 
+- **Sharing your build:** you may, under the licence, with the source of your changes. A Windows build has Intel IPP inside, through OpenCV: `ADDITIONAL-PERMISSION.md` allows that, and Intel's terms (`packaging/licenses/intel-ipp.txt`) stay in the app, where the build puts them.
 - Windows: `pwsh packaging\build_win.ps1` makes `dist\underprint\` and, with Inno Setup 6 installed, `dist\underprint-<version>-win64-setup.exe`.
 - macOS (Apple silicon): `bash packaging/build_mac.sh` makes `dist/Underprint.app` (ad-hoc signed) and `dist/underprint-<version>-macos-arm64.dmg`.
 - Either build runs its own check: `underprint --selftest <folder>` renders, traces and reopens a job offscreen with the bundled ffmpeg and writes `selftest.json`.

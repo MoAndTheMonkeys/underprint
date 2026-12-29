@@ -1,7 +1,7 @@
 [project]
 name = "underprint"
 license = "AGPL-3.0-only"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "ADDITIONAL-PERMISSION.md"]
 dynamic = ["version"]            # underprint/__init__.py: __version__
 requires-python = ">=3.13,<3.15"   # Windows builds use 3.14, macOS builds 3.13
 dependencies = [

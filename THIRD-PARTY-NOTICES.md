@@ -1,6 +1,6 @@
 # Third-party notices
 
-Underprint's own code is Copyright (c) 2026 Mo Hilaly, under the GNU Affero General Public License, version 3 only (`LICENSE`). Its source is at <https://github.com/MoAndTheMonkeys/underprint>, each release's under its own tag.
+Underprint's own code is Copyright (c) 2026 Mo Hilaly, under the GNU Affero General Public License, version 3 only (`LICENSE`), with one additional permission, for Intel IPP (`ADDITIONAL-PERMISSION.md`). Its source is at <https://github.com/MoAndTheMonkeys/underprint>, each release's under its own tag.
 
 The installers also carry the components below, each under its own licence. Versions are those of the current builds (`uv.lock`, `packaging/fetch_ffmpeg.py`).
 
@@ -88,7 +88,7 @@ The OpenCV package (opencv-python) comes with an FFmpeg of its own, under the LG
 | CPython (the interpreter inside the app; Copyright (c) 2001 Python Software Foundation, all rights reserved) | 3.14 (Windows), 3.13 (macOS) | Python Software Foundation License: its text is inside the app as `licenses/python/LICENSE.txt`, and the notices of the software inside Python (OpenSSL, Expat, libffi, zlib, bzip2 and others) as `licenses/python-libraries.txt`; those of HACL* and of Microsoft's C runtime in `licenses/library-notices.txt` |
 | NumPy (with OpenBLAS and the GCC runtime) | 2.5.5 | BSD 3-Clause, and the bundled libraries' licences in its `LICENSE.txt` (OpenBLAS: BSD 3-Clause; GCC runtime: GPL v3 with the GCC Runtime Library Exception) |
 | SciPy (with OpenBLAS and the GCC runtime) | 1.18.1 | BSD 3-Clause, and the bundled libraries' licences in its `LICENSE.txt`; those of the software compiled into it (HiGHS, Boost, SuperLU, Qhull and others) in `licenses/library-notices.txt` |
-| OpenCV (opencv-python, with the libraries compiled into it, without its FFmpeg: see above) | 5.1.0.95 | Apache License 2.0, and the licences in its `LICENSE-3RD-PARTY.txt` and in `licenses/library-notices.txt` (HarfBuzz, KleidiCV, carotene, FLANN and others). On Windows it holds Intel's Integrated Performance Primitives, under the Intel Simplified Software License: `licenses/intel-ipp.txt` |
+| OpenCV (opencv-python, with the libraries compiled into it, without its FFmpeg: see above) | 5.1.0.95 | Apache License 2.0, and the licences in its `LICENSE-3RD-PARTY.txt` and in `licenses/library-notices.txt` (HarfBuzz, KleidiCV, carotene, FLANN and others). On Windows it holds Intel's Integrated Performance Primitives, under the Intel Simplified Software License: `licenses/intel-ipp.txt`; `ADDITIONAL-PERMISSION.md` allows sharing Underprint with it |
 | Pillow (with libjpeg-turbo, libpng, zlib, libtiff, FreeType, libwebp and others) | 13.0.0 | MIT-CMU (HPND), and the licences of its bundled libraries, in its `LICENSE` |
 | cryptography (encrypts a job's evidence and what goes online; with OpenSSL 4.1.1 inside its own library) | 51.0.1 | Apache License 2.0 or BSD 3-Clause (the user's choice), and OpenSSL's Apache License 2.0; the Rust crates inside it, each with its licence, in `licenses/library-notices.txt` |
 | cffi (used by cryptography) | 2.1.1 | MIT-0 |

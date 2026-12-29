@@ -44,7 +44,7 @@ def test_both_packages_carry_the_licence_folder_and_no_short_ffmpeg_note():
 def bundle(tmp_path: Path, truncate: str | None = None) -> Path:
     base = tmp_path / "bundle"
     (base / "licenses").mkdir(parents=True)
-    for f in ("LICENSE", "THIRD-PARTY-NOTICES.md"):
+    for f in ("LICENSE", "ADDITIONAL-PERMISSION.md", "THIRD-PARTY-NOTICES.md"):
         (base / f).write_bytes((ROOT / f).read_bytes())
     for name in GNU:
         data = (ROOT / "packaging" / "licenses" / name).read_bytes()
@@ -252,6 +252,26 @@ def test_every_place_that_names_the_licence_says_the_agpl():
     assert re.search(r'^license = "AGPL-3.0-only"', text("pyproject.toml"), re.M)
     for name in ("README.md", "docs/DETAILS.md", "CONTRIBUTING.md", "THIRD-PARTY-NOTICES.md"):
         assert "GNU Affero General Public License, version 3" in text(name), name
+
+
+def test_the_permission_for_intel_ipp_is_in_gnus_words_and_named_wherever_the_licence_is(tmp_path):
+    """https://www.gnu.org/licenses/gpl-faq.html#GPLIncompatibleLibs, with the names filled in."""
+    text = (ROOT / "ADDITIONAL-PERMISSION.md").read_text(encoding="utf-8")
+    assert "Additional permission under GNU AGPL version 3 section 7" in text
+    assert (
+        "If you modify this Program, or any covered work, by linking or combining it with Intel(R) Integrated "
+        "Performance Primitives (or a modified version of that library), containing parts covered by the terms "
+        "of the Intel Simplified Software License, the licensors of this Program grant you additional "
+        "permission to convey the resulting work."
+    ) in text
+    for name in ("README.md", "docs/DETAILS.md", "CONTRIBUTING.md", "THIRD-PARTY-NOTICES.md"):
+        assert "ADDITIONAL-PERMISSION.md" in (ROOT / name).read_text(encoding="utf-8"), name
+    spec_text = (ROOT / "packaging" / "underprint.spec").read_text(encoding="utf-8")
+    assert '(str(ROOT / "ADDITIONAL-PERMISSION.md"), ".")' in spec_text
+    base = bundle(tmp_path)
+    (base / "ADDITIONAL-PERMISSION.md").unlink()
+    name, ok, detail = selftest.licence_files(base)
+    assert not ok and "ADDITIONAL-PERMISSION.md" in detail
 
 
 def test_the_frozen_self_test_fails_on_another_licence_of_its_own(tmp_path):

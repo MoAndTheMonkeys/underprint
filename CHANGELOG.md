@@ -4,6 +4,7 @@ Each version's section is also the text of its GitHub Release (`tools/release_no
 
 ## Unreleased
 
+- **You may share your own Windows build.** OpenCV on Windows has a library of Intel's inside whose source is not public. The licence now says plainly that you may pass on Underprint with it.
 - **A copy of a key file keeps its evidence.** When a job kept online took newer evidence, the older evidence was removed even while another copy of its key file in the same folder still used it.
 
 ## 0.16.3 (29 December 2026)

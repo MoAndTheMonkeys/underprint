@@ -124,7 +124,7 @@ Limits, stated plainly:
 - [Quick start](QUICKSTART.md): every page and every answer, step by step.
 - [Design decisions](DESIGN.md) and the [app plan and engine contract](APP-PLAN.md).
 - [Security](../SECURITY.md): keys, what is sent over the network, reporting a vulnerability.
-- [Changelog](../CHANGELOG.md), [third-party notices](../THIRD-PARTY-NOTICES.md), [licence](../LICENSE): Copyright (c) 2026 Mo Hilaly, under the GNU Affero General Public License, version 3. You may use, change and share Underprint; whoever shares a changed version, or runs one for others over a network, gives them its source under the same licence.
+- [Changelog](../CHANGELOG.md), [third-party notices](../THIRD-PARTY-NOTICES.md), [licence](../LICENSE): Copyright (c) 2026 Mo Hilaly, under the GNU Affero General Public License, version 3. You may use, change and share Underprint; whoever shares a changed version, or runs one for others over a network, gives them its source under the same licence. [One additional permission](../ADDITIONAL-PERMISSION.md) lets you share Windows builds, which have Intel IPP inside.
 - [Working on Underprint](../CONTRIBUTING.md): setting up, tests, builds.
 
 ## How it works
