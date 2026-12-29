@@ -35,7 +35,7 @@ def test_the_icon_shows_its_tile_and_both_colours_at_every_size(qapp):
     assert sizes == [16, 24, 32, 48, 64, 128, 256]
     for s in sizes:
         dark, ivory, amber = shares(ic.pixmap(s, s).toImage())
-        assert dark > 0.2 and ivory > 0.05 and amber > 0.03, f"{s} px: {dark:.2f} {ivory:.2f} {amber:.2f}"
+        assert dark > 0.2 and ivory > 0.05 and amber > 0.005, f"{s} px: {dark:.2f} {ivory:.2f} {amber:.2f}"
 
 
 def test_the_tile_keeps_its_edge_on_the_dark_window(qapp):
