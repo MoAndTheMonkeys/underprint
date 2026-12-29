@@ -497,7 +497,7 @@ class _Sync:
             if old is not None:
                 theirs = self._checked(new)
                 if theirs.evidence["sha256"] != old["sha256"]:
-                    gone = j.manifest.parent / old["file"]
+                    gone = old
                 elif theirs.evidence["file"] != old["file"]:  # the same evidence keeps the name it has here
                     theirs.evidence, new = old, theirs
             if evidence is not None:
@@ -507,9 +507,8 @@ class _Sync:
             else:
                 new.save(j.manifest)
             # Only now that the key file names the job's new evidence.
-            if gone and forensic.is_evidence(gone, here.key):
-                with contextlib.suppress(OSError):  # in use: it is left
-                    gone.unlink(missing_ok=True)
+            if gone:
+                forensic.give_up_evidence(j.manifest.parent, gone, here.key)
         digest = hashlib.sha256(j.manifest.read_text(encoding="utf-8").encode()).hexdigest()
         self.state["jobs"][id_] = dict(revision=self.revisions[id_], digest=digest)
         return digest

@@ -1139,7 +1139,7 @@ id = "E102"
 rule = "the small copy stays while another copy of the key file needs it"
 bug = "the first copy of the key file to get its evidence removes it"
 file = "underprint/forensic.py"
-old = "            if m.evidence is None and m.reference and m.reference[\"file\"] == path.name and m.key == key:\n                return\n"
+old = "            if m.evidence is None and m.reference and m.reference[\"file\"] == path.name:\n                return\n"
 new = ""
 tests = ["tests/test_forensic.py::test_the_small_copy_stays_while_another_copy_of_the_key_file_needs_it", "tests/app/test_vault.py::test_a_download_leaves_the_small_copy_another_copy_of_the_key_file_needs"]
 
@@ -1148,6 +1148,15 @@ id = "E103"
 rule = "the small copy goes once nobody needs it"
 bug = "a key file of another job, or one with its evidence, keeps it"
 file = "underprint/forensic.py"
-old = "if m.evidence is None and m.reference and m.reference[\"file\"] == path.name and m.key == key:"
+old = "if m.evidence is None and m.reference and m.reference[\"file\"] == path.name:"
 new = "if m.reference and m.reference[\"file\"] == path.name:"
 tests = ["tests/test_forensic.py::test_a_key_file_that_has_no_use_for_the_small_copy_does_not_keep_it"]
+
+[[mutant]]
+id = "E104"
+rule = "older evidence stays while another copy of the key file names it"
+bug = "it is removed as soon as one copy took newer"
+file = "underprint/forensic.py"
+old = "        if all(m.evidence != field for m in key_files(folder, key)):\n            path.unlink(missing_ok=True)\n"
+new = "        path.unlink(missing_ok=True)\n"
+tests = ["tests/app/test_vault.py::test_older_evidence_stays_while_another_copy_of_the_key_file_names_it"]
