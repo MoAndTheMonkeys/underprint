@@ -11,7 +11,17 @@ from pathlib import Path
 from string import Template
 
 from PySide6.QtCore import QByteArray, Qt
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QImage, QPainter, QPalette, QPixmap
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QFontDatabase,
+    QGuiApplication,
+    QIcon,
+    QImage,
+    QPainter,
+    QPalette,
+    QPixmap,
+)
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QApplication
 
@@ -470,6 +480,10 @@ def _icon_file(name: str, color: str) -> str:
 @cache
 def _pixmap(name: str, color: str, px: int, dpr: float) -> QPixmap:
     svg = asset("icons", f"{name}.svg").read_text(encoding="utf-8").replace("currentColor", color)
+    return _drawn(svg, px, dpr)
+
+
+def _drawn(svg: str, px: int, dpr: float) -> QPixmap:
     r = QSvgRenderer(QByteArray(svg.encode()))
     side = round(px * dpr)
     im = QImage(side, side, QImage.Format.Format_ARGB32_Premultiplied)
@@ -502,12 +516,32 @@ def icon(name: str, color: str | None = None, active: str | None = None, px: int
     return ic
 
 
+EYE_PATH = '<path fill="#FFD070"'  # the last shape in the mark's drawings
+EYE_RADIUS = 28.08
 SMALL_MARK = 24  # px: up to here the mark's plainer drawing (tools/make_app_icon.py)
 
 
 def mark(px: int, dpr: float = 1.0) -> QPixmap:
     """The app's mark, `px` wide on screen."""
     return _pixmap("app-small" if px <= SMALL_MARK else "app", "", px, dpr)
+
+
+def mark_looking(px: int, dpr: float, dx: float, dy: float, lid: float) -> QPixmap:
+    """The mark with its eye `dx`, `dy` away from its place, in the drawing's 512 units, and its `lid`
+    open (1) to shut (0)."""
+    name = "app-small" if px <= SMALL_MARK else "app"
+    lines, eye = asset("icons", f"{name}.svg").read_text(encoding="utf-8").split(EYE_PATH)
+    right, y = (float(v) for v in eye.split("M", 1)[1].split("C", 1)[0].split())
+    x = right - EYE_RADIUS
+    turn = f"translate({x + dx:.2f} {y + dy:.2f}) scale(1 {lid:.3f}) translate({-x:.2f} {-y:.2f})"
+    return _drawn(f'{lines}<g transform="{turn}">{EYE_PATH}{eye.replace("</svg>", "</g></svg>")}', px, dpr)
+
+
+def calm() -> bool:
+    """Whether the person asked their system for less motion (Qt before 6.12 cannot tell)."""
+    style = QGuiApplication.styleHints()  # held: what accessibility() returns lives no longer than this
+    ask = getattr(style.accessibility(), "motionPreference", None)
+    return ask is not None and ask() == Qt.MotionPreference.ReducedMotion
 
 
 def app_icon() -> QIcon:

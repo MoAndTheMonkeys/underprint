@@ -10,7 +10,7 @@ from PIL import Image, ImageChops
 from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QLabel
 
-from underprint_app import theme
+from underprint_app import theme, widgets
 
 ROOT = Path(__file__).resolve().parents[2]
 ICONS = ROOT / "underprint_app" / "assets" / "icons"
@@ -96,3 +96,29 @@ def test_the_mark_stands_beside_the_name_in_the_window_and_in_about(window):
     plain = w.show_whats_new()
     assert plain.card.findChild(QLabel, "Mark") is None, "only About carries it"
     plain.dismiss()
+
+
+def test_the_eye_looks_around_once_and_ends_where_the_drawing_has_it(qapp, monkeypatch):
+    monkeypatch.setattr(theme, "calm", lambda: False)
+    still = theme.mark(64).toImage()
+    mark = widgets.Mark(64)
+    mark.show()
+    assert mark.glance.state() == mark.glance.State.Running
+    mark.glance.pause()
+    mark.glance.setCurrentTime(1300)
+    assert mark.pixmap().toImage() != still
+    mark.glance.setCurrentTime(4000)
+    assert mark.eye_at(0) == mark.eye_at(1) == (0, 0, 1)
+    mark.glance.resume()
+    mark.glance.setCurrentTime(4000)
+    assert mark.pixmap().toImage() == still
+    mark.hide()
+    mark.show()
+    assert mark.glance.state() == mark.glance.State.Stopped, "once, not each time the window comes back"
+
+
+def test_the_eye_stays_still_for_someone_who_asked_for_less_motion(qapp, monkeypatch):
+    monkeypatch.setattr(theme, "calm", lambda: True)
+    mark = widgets.Mark(64)
+    mark.show()
+    assert mark.glance.state() == mark.glance.State.Stopped
