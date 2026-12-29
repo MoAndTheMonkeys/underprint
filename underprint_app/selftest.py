@@ -381,6 +381,7 @@ def licence_files(base: Path | None = None) -> tuple[str, bool, str]:
     missing = [
         w
         for w in (
+            "ADDITIONAL-PERMISSION.md",
             "THIRD-PARTY-NOTICES.md",
             "licenses/python/LICENSE.txt",
             "licenses/python-libraries.txt",

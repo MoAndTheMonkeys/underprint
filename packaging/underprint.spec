@@ -29,6 +29,7 @@ datas = [
     (str(ROOT / "underprint" / "fonts"), "underprint/fonts"),
     (str(BUILD), "."),
     (str(ROOT / "LICENSE"), "."),
+    (str(ROOT / "ADDITIONAL-PERMISSION.md"), "."),
     (str(ROOT / "THIRD-PARTY-NOTICES.md"), "."),
     (str(ROOT / "CHANGELOG.md"), "."),   # Help > What's New (underprint_app/changelog.py)
     (str(ROOT / "packaging" / "licenses"), "licenses"),   # the GPL and LGPL in full, and what the libraries leave out
