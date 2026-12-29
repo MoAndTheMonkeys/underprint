@@ -25,6 +25,7 @@ uv run python -m underprint.cli embed ...   # the command line, see docs/DETAILS
 - **No real people or footage in git.** Tests and the bench use test names (`r001`, "Name One") and synthetic or local, ignored media (`work/`, `evidence/`).
 - **Check before you push:** `python check.py` must pass (its steps are in `check.toml`; old lint findings are recorded per file at the end of `ruff.toml` and only shrink), and so must `uv run python tools/check_public.py`, and for a branch `uv run python tools/check_public.py --commits origin/main..HEAD`, which checks every commit's own tree and message (a pushed branch publishes its whole history, not only its last tree). It looks for private paths, e-mail addresses, manifests, keys and media, and for the words of a list of your own when there is one (`tools/check_public.py` says where). CI runs it on every pull request's commits too.
 - **Claims need a measurement.** Any robustness, speed or invisibility claim in the README or `docs/DETAILS.md` names the bench run, test or measurement behind it. Simulated is not field-tested: say which.
+- **Films go through ffmpeg only** (`underprint/video.py`), never OpenCV's `VideoCapture` or `VideoWriter`: the Mac app leaves out the libraries those need. `tests/test_no_opencv_video.py` stops them, so `cv2` is written only as `import cv2` and `cv2.<name>`.
 - **A pass needs the right names and the right verdict.** Never loosen a bench case or a test to make it pass without saying so in the commit.
 
 ## Tests

@@ -480,9 +480,8 @@ class _Sync:
             return field["sha256"]
         finally:
             new.unlink(missing_ok=True)
-        if small and forensic.is_small_copy(small, m.key):
-            with contextlib.suppress(OSError):  # in use: it goes at the next sync
-                small.unlink(missing_ok=True)
+        if small:
+            forensic.give_up_small_copy(small, m.key)
         return None
 
     def _put(

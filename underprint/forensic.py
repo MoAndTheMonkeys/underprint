@@ -40,7 +40,7 @@ import cv2
 import numpy as np
 
 from . import pattern as pt
-from .errors import DiskFull, EvidenceDamaged, EvidenceNotMade, OriginalDiffers
+from .errors import DiskFull, EngineError, EvidenceDamaged, EvidenceNotMade, OriginalDiffers
 from .progress import CancelToken, Meter, check
 from .sealed import Damaged, Kind, opens, seal, unseal
 from .video import check_chain, check_filters, probe, read_luma, source_chain, working_size
@@ -619,10 +619,29 @@ def keep(manifest_path: Path, film: Film, before: tuple, run_id: str | None = No
         except BaseException:
             file.unlink(missing_ok=True)  # no key file names it
             raise
-        if old and is_small_copy(old, m.key):
-            with contextlib.suppress(OSError):  # in use: it goes the next time (`drop_small_copy`)
-                old.unlink(missing_ok=True)
+        if old:
+            give_up_small_copy(old, m.key)
     return film
+
+
+def give_up_small_copy(path: Path, key: bytes) -> None:
+    """Remove the small copy of the film an older version saved, once the evidence of the job with this key
+    opens. It stays while another copy of the job's key file beside it still has only that to be measured
+    from, or can't be looked at just now; the last one that needs it removes it. In use: it goes the next
+    time (`drop_small_copy`)."""
+    from .embed import Manifest
+
+    if not is_small_copy(path, key):
+        return
+    with contextlib.suppress(OSError):
+        for other in path.parent.glob("*.json"):
+            try:
+                m = Manifest.load(other)
+            except (FileNotFoundError, EngineError, ValueError):  # gone, or no key file a trace could use
+                continue
+            if m.evidence is None and m.reference and m.reference["file"] == path.name and m.key == key:
+                return
+        path.unlink(missing_ok=True)
 
 
 def is_small_copy(path: Path, key: bytes) -> bool:
@@ -695,9 +714,8 @@ def drop_small_copy(manifest_path: Path) -> None:
     from .embed import Manifest
 
     path = Path(manifest_path).parent / (Path(file_name(manifest_path)).stem + ".reference")
-    if path.exists() and is_small_copy(path, Manifest.load(manifest_path).key):
-        with contextlib.suppress(OSError):
-            path.unlink()
+    if path.exists():
+        give_up_small_copy(path, Manifest.load(manifest_path).key)
 
 
 def _clear_left(manifest_path: Path) -> None:

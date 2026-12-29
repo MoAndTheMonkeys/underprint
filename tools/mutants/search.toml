@@ -576,9 +576,9 @@ tests = ["tests/app/test_vault.py::test_a_key_file_that_names_another_file_as_it
 id = "S67"
 rule = "after a download, a small copy goes only if it is this job's"
 bug = "the file the key file names is deleted"
-file = "underprint_app/vault.py"
-old = "        if small and forensic.is_small_copy(small, m.key):\n"
-new = "        if small:\n"
+file = "underprint/forensic.py"
+old = "    if not is_small_copy(path, key):\n        return\n"
+new = ""
 tests = ["tests/app/test_vault.py::test_a_download_costs_nobody_a_file_named_as_the_small_copy"]
 
 [[mutant]]

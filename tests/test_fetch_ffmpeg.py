@@ -575,3 +575,31 @@ def test_when_no_place_answers_each_is_named(monkeypatch, tmp_path):
     with pytest.raises(SystemExit) as e:
         fetch_ffmpeg._download(NASM, "0" * 64, tmp_path / "nasm")
     assert NASM in str(e.value) and NASM_TOO in str(e.value) and "reset by peer" in str(e.value)
+
+
+def test_ffmpegs_own_source_has_a_second_place_to_come_from():
+    s = fetch_ffmpeg.SOURCES["ffmpeg"]
+    assert len(fetch_ffmpeg.places(s.url)) == 2 and s.sha256
+    for other in fetch_ffmpeg.SOURCES.values():
+        assert other.commit or len(fetch_ffmpeg.places(other.url)) == 2, f"{other.url} has one server only"
+
+
+@pytest.mark.parametrize("fails", [2, 3])
+def test_a_git_source_is_asked_for_three_times(monkeypatch, tmp_path, fails):
+    s = next(s for s in fetch_ffmpeg.SOURCES.values() if s.commit)
+    asked, waits = [], []
+
+    def git(*args, cwd):
+        if args[0] == "fetch":
+            asked.append(args)
+            if len(asked) <= fails:
+                raise subprocess.CalledProcessError(128, ["git"], stderr="Connection reset by peer")
+        return "another commit" if args[0] == "rev-parse" else ""
+
+    monkeypatch.setattr(fetch_ffmpeg, "_git", git)
+    monkeypatch.setattr(fetch_ffmpeg.time, "sleep", waits.append)
+    with pytest.raises(SystemExit) as e:
+        fetch_ffmpeg.fetch_source(s, tmp_path)
+    assert len(asked) == 3 and len(waits) == 2
+    said = str(e.value)
+    assert s.url in said and ("reset by peer" in said if fails == 3 else "not the pinned commit" in said)
