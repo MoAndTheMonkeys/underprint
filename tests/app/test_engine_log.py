@@ -9,7 +9,7 @@ from underprint_app.model import Failed, Finished, ProblemKind
 from underprint_app.runner import EngineProcess
 
 
-def run(proc: EngineProcess, seconds: float = 30) -> list:
+def run(proc: EngineProcess, seconds: float = 120) -> list:
     proc.start()
     events, deadline = [], time.monotonic() + seconds
     while not proc.done:

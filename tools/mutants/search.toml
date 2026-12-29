@@ -605,7 +605,7 @@ rule = "the old evidence goes only once the key file names the new one"
 bug = "it goes first"
 file = "underprint_app/vault.py"
 old = "            if evidence is not None:\n                _place(j.manifest, new, evidence)\n"
-new = "            if gone:\n                gone.unlink()\n            if evidence is not None:\n                _place(j.manifest, new, evidence)\n"
+new = "            if gone:\n                (j.manifest.parent / gone[\"file\"]).unlink()\n            if evidence is not None:\n                _place(j.manifest, new, evidence)\n"
 tests = ["tests/app/test_vault.py::test_a_key_file_that_cannot_be_written_keeps_its_evidence"]
 
 [[mutant]]

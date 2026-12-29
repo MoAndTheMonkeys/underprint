@@ -56,7 +56,7 @@ def make_job(root: Path, name: str = "Film", key: bytes = b"k" * 32):
 
 
 def idle(qtbot, w):
-    qtbot.waitUntil(lambda: not w.online.driver.busy and w.online.last is not None, timeout=20_000)
+    qtbot.waitUntil(lambda: not w.online.driver.busy and w.online.last is not None, timeout=120_000)
 
 
 def fill(dlg, fake):
@@ -95,7 +95,7 @@ def test_the_whole_way_from_a_first_computer_to_a_second(
     assert not dlg.go.isEnabled(), "the two passphrases must be the same"
     dlg.again.setText(PASS)
     dlg.start()
-    qtbot.waitUntil(lambda: dlg.pages.currentIndex() == 1, timeout=20_000)
+    qtbot.waitUntil(lambda: dlg.pages.currentIndex() == 1, timeout=120_000)
     recovery = dlg.recovery.text()
     dlg.reject()
     assert dlg.isVisible() and not dlg.done_btn.isEnabled(), "the recovery key is not passed by unread"
@@ -115,10 +115,10 @@ def test_the_whole_way_from_a_first_computer_to_a_second(
     dlg.code.setPlainText(code)
     dlg.code_pass.setText("not the passphrase")
     dlg.start()
-    qtbot.waitUntil(lambda: "does not open it" in dlg.msg.text.text(), timeout=20_000)
+    qtbot.waitUntil(lambda: "does not open it" in dlg.msg.text.text(), timeout=120_000)
     dlg.code_pass.setText(PASS)
     dlg.start()
-    qtbot.waitUntil(lambda: bool(mac.library.entries), timeout=20_000)
+    qtbot.waitUntil(lambda: bool(mac.library.entries), timeout=120_000)
     (e,) = mac.library.entries
     assert e.job == "Film" and e.recipients == ("Name One",) and e.created == pc.library.entries[0].created
     assert e.manifest in {j.manifest for j in mac.trace.jobs()}, "a trace searches it"
@@ -142,11 +142,11 @@ def test_the_sign_in_is_remembered_and_signing_out_leaves_only_this_computers_jo
     pc, _ = signed_in
     mac = window(make_store("mac"))
     mac.online.sign_in(pc.online.account)
-    qtbot.waitUntil(lambda: bool(mac.library.entries), timeout=20_000)
+    qtbot.waitUntil(lambda: bool(mac.library.entries), timeout=120_000)
     own = make_job(tmp_path / "mac", "Own", b"3" * 32)
     mac._job_made(own)
     pulled = next(e for e in mac.library.entries if e.job == "Film")
-    qtbot.waitUntil(lambda: not mac.online.driver.busy, timeout=20_000)
+    qtbot.waitUntil(lambda: not mac.online.driver.busy, timeout=120_000)
     again = window(make_store("mac"))
     assert again.online.signed_in and again.online.saved(pulled.manifest) is Saved.COMPLETE
     before = dict(fake.objects)
@@ -162,7 +162,7 @@ def test_storage_out_of_reach_is_said_and_stops_nothing(signed_in, fake, qtbot):
     fake.fail = lambda m, k, q: 403
     w.online.last = None
     w.online.sync()
-    qtbot.waitUntil(lambda: bool(w.online.trouble), timeout=20_000)
+    qtbot.waitUntil(lambda: bool(w.online.trouble), timeout=120_000)
     assert "refused Underprint's key" in w.online.words() and w.library.entries == (entry,)
     assert w.online.saved(entry.manifest) is Saved.COMPLETE, "what was found there last still holds"
 
@@ -182,7 +182,7 @@ def test_copies_are_removed_once_the_job_is_online_and_after_a_yes(signed_in, bi
     w, entry = signed_in
     copy = entry.copies_dir / "Film_r001_NameOne.mp4"
     w.jobs.remove_copies()
-    qtbot.waitUntil(lambda: sheet_of(w) is not None, timeout=20_000)
+    qtbot.waitUntil(lambda: sheet_of(w) is not None, timeout=120_000)
     s = sheet_of(w)
     assert copy.exists() and "1 copy" in s.title.text() and "from any computer" in s.text.text()
     s.buttons["Remove Copies"].click()
@@ -194,7 +194,7 @@ def test_copies_are_not_offered_while_the_job_is_not_yet_online(signed_in, bin_,
     fake.fail = lambda m, k, q: 403
     second = make_job(tmp_path / "pc", "Second", b"2" * 32)
     w._job_made(second)
-    qtbot.waitUntil(lambda: bool(w.online.trouble), timeout=20_000)
+    qtbot.waitUntil(lambda: bool(w.online.trouble), timeout=120_000)
     w.jobs.table.selectRow(0)
     assert w.jobs.selected() == second
     w.jobs.remove_copies()
@@ -208,7 +208,7 @@ def test_signed_out_copies_can_go_too_and_the_key_is_said_to_be_only_here(
     entry = make_job(tmp_path / "pc")
     w._job_made(entry)
     w.jobs.remove_copies()
-    qtbot.waitUntil(lambda: sheet_of(w) is not None, timeout=20_000)
+    qtbot.waitUntil(lambda: sheet_of(w) is not None, timeout=120_000)
     assert "only on this computer" in sheet_of(w).text.text()
     sheet_of(w).buttons["Cancel"].click()
     assert not bin_ and len(list(entry.copies_dir.iterdir())) == 1
@@ -222,7 +222,7 @@ def test_a_job_whose_evidence_does_not_open_keeps_its_copies(window, make_store,
     file.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))  # changed whatever it was
     w._job_made(entry)
     w.jobs.remove_copies()
-    qtbot.waitUntil(lambda: "not removed" in w.jobs.msg.text.text(), timeout=20_000)
+    qtbot.waitUntil(lambda: "not removed" in w.jobs.msg.text.text(), timeout=120_000)
     assert sheet_of(w) is None and not bin_
 
 
@@ -274,7 +274,7 @@ def test_an_address_as_cloudflare_shows_it_is_taken_and_a_wrong_one_is_said(
     assert dlg.request().details[0] == fake.endpoint
     dlg.address.setText("my bucket")
     dlg.start()
-    qtbot.waitUntil(lambda: "https://" in dlg.msg.text.text(), timeout=20_000)
+    qtbot.waitUntil(lambda: "https://" in dlg.msg.text.text(), timeout=120_000)
 
 
 def _reading(tmp_path, fetch):

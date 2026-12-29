@@ -684,6 +684,31 @@ def test_a_download_for_one_copy_of_a_key_file_costs_no_other_copy_its_evidence(
     assert forensic.load(path)
 
 
+@pytest.mark.parametrize("copied", [True, False])
+def test_older_evidence_stays_while_another_copy_of_the_key_file_names_it(pc, mac, copied):
+    """The job's evidence was made anew on the first computer, and the second takes it at its next sync."""
+    path = pc.job()
+    pc.sync()
+    theirs = mac.sync().pulled[0].manifest
+    vault.fetch_evidence(mac.access, theirs)
+    older = theirs.parent / Manifest.load(theirs).evidence["file"]
+    other = theirs.with_name("Film as sent.manifest.json")
+    if copied:
+        shutil.copy(theirs, other)
+    m = Manifest.load(path)
+    (path.parent / m.evidence["file"]).unlink()
+    m.evidence = None
+    m.save(path)
+    save_evidence(path)
+    pc.sync()
+    mac.sync()
+    assert Manifest.load(theirs).evidence == Manifest.load(path).evidence, "it took the new one"
+    if copied:
+        assert forensic.load(other)
+    else:
+        assert not older.exists(), "nothing names it"
+
+
 def test_a_file_another_program_holds_is_passed_by(pc, tmp_path, monkeypatch):
     """It lies where the evidence would, and can't be read now: the evidence takes a free name."""
     pc.job()

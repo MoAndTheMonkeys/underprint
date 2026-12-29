@@ -629,19 +629,38 @@ def give_up_small_copy(path: Path, key: bytes) -> None:
     opens. It stays while another copy of the job's key file beside it still has only that to be measured
     from, or can't be looked at just now; the last one that needs it removes it. In use: it goes the next
     time (`drop_small_copy`)."""
-    from .embed import Manifest
-
     if not is_small_copy(path, key):
         return
     with contextlib.suppress(OSError):
-        for other in path.parent.glob("*.json"):
-            try:
-                m = Manifest.load(other)
-            except (FileNotFoundError, EngineError, ValueError):  # gone, or no key file a trace could use
-                continue
-            if m.evidence is None and m.reference and m.reference["file"] == path.name and m.key == key:
+        for m in key_files(path.parent, key):
+            if m.evidence is None and m.reference and m.reference["file"] == path.name:
                 return
         path.unlink(missing_ok=True)
+
+
+def give_up_evidence(folder: Path, field: dict, key: bytes) -> None:
+    """Remove evidence a key file in `folder` named by `field` until it took newer. It stays while another
+    copy of that key file names it, or can't be looked at just now, and while another program holds it."""
+    path = folder / field["file"]
+    if not is_evidence(path, key):
+        return
+    with contextlib.suppress(OSError):
+        if all(m.evidence != field for m in key_files(folder, key)):
+            path.unlink(missing_ok=True)
+
+
+def key_files(folder: Path, key: bytes) -> Iterator:
+    """The key files in a folder that are of the job with this key: a person may keep copies of one.
+    OSError when one can't be read just now."""
+    from .embed import Manifest
+
+    for path in folder.glob("*.json"):
+        try:
+            m = Manifest.load(path)
+        except (FileNotFoundError, EngineError, ValueError):  # gone, or no key file a trace could use
+            continue
+        if m.key == key:
+            yield m
 
 
 def is_small_copy(path: Path, key: bytes) -> bool:

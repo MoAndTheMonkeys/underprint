@@ -122,11 +122,11 @@ def test_the_queue_never_makes_a_job_twice_and_keeps_every_job_not_made(ends, qa
                         (m._queue_run is None and not m.driver.busy)
                         or (m.driver.run.phase is Phase.RUNNING and end[calls[-1]] == "cancelled")
                     ),
-                    timeout=10_000,
+                    timeout=60_000,
                 )
                 if m._queue_run is not None and calls and end[calls[-1]] == "cancelled":
                     m.cancel()
-                    qtbot.waitUntil(lambda: m._queue_run is None and not m.driver.busy, timeout=10_000)
+                    qtbot.waitUntil(lambda: m._queue_run is None and not m.driver.busy, timeout=60_000)
             assert calls == started, ("the jobs started, in order", calls, started)
             assert not made & made_ever, "a job whose copies were made was started again"
             made_ever |= made

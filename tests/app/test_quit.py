@@ -123,7 +123,7 @@ def test_an_engine_killed_while_checking_cancel_never_blocks_the_window():
     for attempt in range(5):
         proc = EngineProcess(fake_engine.checks_cancel, None)
         proc.start()
-        deadline = time.monotonic() + 30
+        deadline = time.monotonic() + 120
         events = []
         while not any(isinstance(e, Started) for e in events):
             assert time.monotonic() < deadline

@@ -2,6 +2,10 @@
 
 Each version's section is also the text of its GitHub Release (`tools/release_notes.py`), and what the app shows under What's New (`underprint_app/changelog.py`).
 
+## Unreleased
+
+- **A copy of a key file keeps its evidence.** When a job kept online took newer evidence, the older evidence was removed even while another copy of its key file in the same folder still used it.
+
 ## 0.16.3 (29 December 2026)
 
 A new logo, and a fix for jobs made by 0.15 or before. Copies are made and traced as in 0.16.2.
