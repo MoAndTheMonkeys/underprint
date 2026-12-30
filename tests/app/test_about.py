@@ -11,6 +11,7 @@ def test_about_shows_the_version(window):
     assert "GNU Affero General Public License, version 3" in sheet.text.text(), "its licence"
     assert "github.com/MoAndTheMonkeys/underprint" in sheet.text.text(), "and where its source is"
     assert "The Qt Company Ltd." in sheet.text.text() and "LGPL v3" in sheet.text.text(), "Qt's own notice"
+    assert "Made by MO and The Monkeys" in sheet.text.text()
     sheet.dismiss()
 
 
@@ -23,7 +24,9 @@ def test_the_window_says_which_version_it_is(window, qapp):
 
     w = window()
     assert app_title() == f"Underprint {underprint.__version__}" and w.windowTitle() == app_title()
-    assert w.findChild(QLabel, "Wordmark").text() == app_title(), "and in the window itself, bottom left"
+    brand = w.page_bar.brand
+    said = [brand.findChild(QLabel, n).text() for n in ("Wordmark", "Version")]
+    assert " ".join(said) == app_title(), "and in the window itself, top left"
 
 
 def test_no_file_holds_what_the_app_was_called_before():

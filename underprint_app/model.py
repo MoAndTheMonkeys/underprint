@@ -390,6 +390,9 @@ STAGE_WORDS = {
 APP_NAME = "Underprint"  # wherever a person reads it
 
 
+MAKER = "Made by MO and The Monkeys"
+
+
 def app_title() -> str:
     """The name with the version, as the window's title bar gives it."""
     from underprint import __version__

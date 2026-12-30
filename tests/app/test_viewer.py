@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 from conftest import FFMPEG, reencode
 from PySide6.QtGui import QImage
+from PySide6.QtWidgets import QLabel
 
 from underprint import video
 from underprint.embed import Settings
@@ -276,7 +277,7 @@ def test_a_source_says_opening_until_its_first_frame_and_a_failed_frame_says_why
     w = window()
     m = w.mark
     v = m.viewer
-    assert v.view.empty_text == "No film yet"
+    assert v.welcome.isVisibleTo(v) and "No film yet" in [t.text() for t in v.welcome.findChildren(QLabel)]
     assert m.load_source(media["clip"])
     assert v.view.frame is None and v.view.empty_text == "Opening…"
     gate.set()

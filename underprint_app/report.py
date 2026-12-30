@@ -42,7 +42,7 @@ from .model import (
     breaks_at_separators,
     odds_text,
 )
-from .theme import ARABIC_FALLBACK, TONE, UI_FONT, mark
+from .theme import ARABIC_FALLBACK, TONE, UI_FONT, logo
 
 PAGE_W = 640  # the text width at 96 dpi: A4 less 2 cm each side
 DPI = 96  # the document's own units
@@ -407,8 +407,8 @@ def document(r: Report) -> QTextDocument:
     font.setFamilies([UI_FONT, ARABIC_FALLBACK])
     font.setPointSizeF(10)
     doc.setDefaultFont(font)
-    logo = mark(LOGO * 4).toImage()  # four times its size on the page: sharp in print
-    doc.addResource(QTextDocument.ResourceType.ImageResource, QUrl("logo.png"), logo)
+    drawn = logo(LOGO * 4).toImage()  # four times its size on the page: sharp in print
+    doc.addResource(QTextDocument.ResourceType.ImageResource, QUrl("logo.png"), drawn)
     add_pictures(doc, r.pictures)
     doc.setHtml(report_html(r))
     root = doc.rootFrame().frameFormat()

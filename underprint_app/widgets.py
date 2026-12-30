@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import math
 import re
 import subprocess
 import sys
@@ -45,7 +46,16 @@ from PySide6.QtWidgets import (
 )
 
 from . import theme
-from .model import CRF_RANGE, app_title, native_shortcut, parse_seconds, quality_name, seconds_text
+from .model import (
+    APP_NAME,
+    CRF_RANGE,
+    MAKER,
+    app_title,
+    native_shortcut,
+    parse_seconds,
+    quality_name,
+    seconds_text,
+)
 from .theme import C
 
 REMOVE_KEY = (
@@ -601,7 +611,8 @@ class ActionBar(QFrame):
 
 
 class Mark(QLabel):
-    """The app's mark, `px` wide. When it first shows, its eye looks once around the print and blinks."""
+    """The app's logo, `px` wide. When it first shows, its eye looks once around the print and blinks.
+    With `waiting`, its eye circles for as long as it is in sight: something is being worked on."""
 
     LOOKS = (
         (0.18, 0, -24),
@@ -615,22 +626,37 @@ class Mark(QLabel):
     MOVE = 0.07  # the share of the four seconds one look takes
     BLINK = (0.82, 0.85, 0.88)
 
-    def __init__(self, px: int):
+    def __init__(self, px: int, waiting: bool = False):
         super().__init__()
         self.setObjectName("Mark")
+        self.waiting = waiting
         self.px, self.dpr = px, max(1.0, QApplication.instance().devicePixelRatio())
-        self.setPixmap(theme.mark(px, self.dpr))
+        self.setPixmap(theme.logo(px, self.dpr))
         self.setFixedSize(px, px)
-        self.glance = QVariantAnimation(self, startValue=0.0, endValue=1.0, duration=4000)
+        self.glance = QVariantAnimation(
+            self, startValue=0.0, endValue=1.0, duration=1400 if waiting else 4000
+        )
+        self.glance.setLoopCount(-1 if waiting else 1)
         self.glance.valueChanged.connect(self._draw)
-        self.glance.finished.connect(lambda: self.setPixmap(theme.mark(px, self.dpr)))
+        self.glance.finished.connect(lambda: self.setPixmap(theme.logo(px, self.dpr)))
         self.seen = False
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
-        if not self.seen and not theme.calm():
+        if (self.waiting or not self.seen) and not theme.calm():
             self.glance.start()
         self.seen = True
+
+    def hideEvent(self, event) -> None:
+        super().hideEvent(event)
+        if self.waiting:
+            self.glance.stop()
+
+    @classmethod
+    def eye_circling(cls, t: float) -> tuple[float, float, float]:
+        """Where the eye is at `t` (0 to 1) of one turn round the print's centre, from its place."""
+        turn = 2 * math.pi * t
+        return 24 * math.sin(turn) - cls.REST[0], -24 * math.cos(turn) - cls.REST[1], 1.0
 
     @classmethod
     def eye_at(cls, t: float) -> tuple[float, float, float]:
@@ -645,29 +671,86 @@ class Mark(QLabel):
         return x - cls.REST[0], y - cls.REST[1], lid
 
     def _draw(self, t: float) -> None:
-        self.setPixmap(theme.mark_looking(self.px, self.dpr, *self.eye_at(t)))
+        eye = self.eye_circling(t) if self.waiting else self.eye_at(t)
+        self.setPixmap(theme.logo_looking(self.px, self.dpr, *eye))
+
+
+class Brand(QPushButton):
+    """The logo with the app's name and version beside it. Pressed, it leads home."""
+
+    def __init__(self, width: int):
+        super().__init__()
+        self.setObjectName("Brand")
+        self.setFixedSize(width, 50)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)  # a click leaves Space to the player
+        self.setAccessibleName(f"{app_title()}, to the Mark page")
+        self.setToolTip("To the Mark page")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(4, 0, 4, 0)
+        lay.setSpacing(11)
+        lay.addWidget(Mark(40))
+        words = QVBoxLayout()
+        words.setSpacing(0)
+        words.addStretch(1)
+        words.addWidget(label(APP_NAME, name="Wordmark"))
+        words.addWidget(label(app_title().removeprefix(f"{APP_NAME} "), name="Version"))
+        words.addStretch(1)
+        lay.addLayout(words, 1)
+        for w in self.findChildren(QLabel):
+            w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+
+class Welcome(QWidget):
+    """What the preview shows before there is a film: the logo and the name, large, what Underprint is
+    for and how to start."""
+
+    def __init__(self, title: str, hint: str):
+        super().__init__()
+        self.setObjectName("Welcome")
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 16, 16, 16)
+        lay.setSpacing(0)
+        lay.addStretch(1)
+        lay.addWidget(Mark(168), 0, Qt.AlignmentFlag.AlignHCenter)
+        for text, role, name, above in (
+            (APP_NAME, None, "WelcomeName", 16),
+            ("Know whose copy leaked.", None, "WelcomeLine", 4),
+            (title, None, "EmptyTitle", 30),
+            (hint, "empty", None, 6),
+        ):
+            lb = label(text, role, name)
+            lb.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lay.addSpacing(above)
+            lay.addWidget(lb)
+        lay.addStretch(1)
+        maker = label(MAKER, name="Maker")
+        maker.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lay.addWidget(maker)
 
 
 class PageBar(QFrame):
-    """Resolve-style page switcher along the bottom of the window."""
+    """The bar along the top of the window: the logo and the name, the pages, Preferences."""
 
     page_changed = Signal(int)
-    SIDE = 172  # px each side of the page buttons, alike so they stay in the middle
+    home = Signal()
+    SIDE = 190  # px each side of the page buttons, alike so they stay in the middle
 
     def __init__(self, pages: list[tuple[str, str]], right: list[QWidget] = ()):
         super().__init__()
         self.setObjectName("PageBar")
-        self.setFixedHeight(52)
+        self.setFixedHeight(58)
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(14, 0, 10, 0)
+        lay.setContentsMargins(6, 0, 10, 0)
         lay.setSpacing(0)
         name = QWidget()
         name.setFixedWidth(self.SIDE)
         nl = QHBoxLayout(name)
         nl.setContentsMargins(0, 0, 0, 0)
-        nl.setSpacing(9)
-        nl.addWidget(Mark(26))
-        nl.addWidget(label(app_title(), name="Wordmark"), 1)
+        self.brand = Brand(self.SIDE)
+        self.brand.clicked.connect(lambda _=False: self.home.emit())
+        nl.addWidget(self.brand)
         lay.addWidget(name)
         lay.addStretch(1)
         self.group = QButtonGroup(self)
@@ -736,7 +819,7 @@ class Sheet(QWidget):
             lb.setFixedWidth(card.width() - 44)
         self.text.setVisible(bool(text))
         if mark:
-            lay.addWidget(Mark(64))
+            lay.addWidget(Mark(96))
         lay.addWidget(self.title)
         lay.addWidget(self.text)
         self.body, self._body_home = body, body.parentWidget() if body is not None else None

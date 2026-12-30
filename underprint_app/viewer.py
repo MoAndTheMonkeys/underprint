@@ -27,7 +27,7 @@ from underprint.video import Info, chain_problem, ffmpeg_paths, grab_frame, sour
 from . import theme
 from .model import CARD_XY, ClipFacts, file_stamp, timecode
 from .theme import C
-from .widgets import ElidedLabel, HugLabel, label, plain_tip, shortcut, tool_button
+from .widgets import ElidedLabel, HugLabel, Welcome, label, plain_tip, shortcut, tool_button
 
 MAX_PREVIEW = (1280, 720)
 CARD_DELAY_MS = 150  # typing in the inspector redraws the card once it pauses
@@ -242,7 +242,7 @@ class FrameView(QWidget):
         self._press: QPointF | None = None  # where a press landed; it becomes a drag once it has moved
         self._dragging = self._movable = False
         self.aspect = 16 / 9
-        self.empty_text, self.empty_hint = no_source()  # shown while there is no frame
+        self.empty_text = self.empty_hint = ""  # shown while there is no frame
         self.notice = ""
 
     def frame_rect(self) -> QRectF:
@@ -344,7 +344,7 @@ def tick_label(i: int, secs: float) -> str:
 
 
 class Scrubber(QWidget):
-    """A timeline strip: second ticks, the played part, and an amber playhead you can drag."""
+    """A timeline strip: second ticks, the played part, and a playhead you can drag."""
 
     scrubbed = Signal(int)
     released = Signal()
@@ -431,6 +431,7 @@ class Card:
 class Viewer(QFrame):
     """Source viewer with transport and the name card of the recipient picked in `recipient`."""
 
+    filled = Signal(bool)  # a film was opened (True) or taken away
     card_changed = Signal(str)
     card_moved = Signal(float, float)  # the name's new centre, dragged in the picture
 
@@ -484,6 +485,11 @@ class Viewer(QFrame):
         self._say_who()
         lay.addWidget(title)
         self.view = FrameView()
+        self.welcome = Welcome(*no_source())
+        over = QVBoxLayout(self.view)
+        over.setContentsMargins(0, 0, 0, 0)
+        over.setSizeConstraint(QVBoxLayout.SizeConstraint.SetNoConstraint)  # the picture may be smaller
+        over.addWidget(self.welcome)
         self.view.card_strength = self._card_strength
         self.view.pressed.connect(self._card_grabbed)
         self.view.dragged.connect(self._card_dragged)
@@ -540,8 +546,10 @@ class Viewer(QFrame):
         self._say_who()
         self._set_problem("frame", "")
         self._set_problem("card", "")
+        self.welcome.setVisible(facts is None)
+        self.filled.emit(facts is not None)
         if facts is None:
-            self.view.empty_text, self.view.empty_hint = no_source()
+            self.view.empty_text = self.view.empty_hint = ""
             self.clip.setText("")
             self.scrub.set_clip(0, Fraction(24))
             self._enable(False)

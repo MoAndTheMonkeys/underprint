@@ -325,7 +325,7 @@ class Run:
         return b
 
     def page(self, name: str) -> None:
-        """The page bar along the bottom: MARK, TRACE, JOBS."""
+        """The page bar along the top: MARK, TRACE, JOBS."""
         self.click(self.w.page_bar, name.upper())
         self.settle(0.3)
 
