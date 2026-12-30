@@ -405,6 +405,10 @@ class _Sync:
         except (ValueError, KeyError, TypeError) as e:
             raise VaultError(Why.DAMAGED, str(e)) from e
         if not same:
+            self.state.pop("vault_file", None)
+            for job in self.state["jobs"].values():  # until a sync finds them there again
+                job["saved"] = Saved.NOT_YET.value
+            self._keep_state()
             raise VaultError(Why.GONE)
         self.state["vault_file"] = file.etag
 

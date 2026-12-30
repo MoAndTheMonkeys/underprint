@@ -168,6 +168,10 @@ def test_with_a_google_account_a_job_goes_from_one_computer_to_another(
     assert google.EMAIL in dlg.msg.text.text() and not google.named("vault.json"), (
         "it may be the wrong account"
     )
+    dlg.again.setText("half typed")
+    dlg.msg.action.click()
+    assert "both" in dlg.msg.text.text() and not dlg.driver.busy
+    dlg.again.setText(PASS)
     dlg.msg.action.click()
     qtbot.waitUntil(lambda: dlg.pages.currentIndex() == 1, timeout=30_000)
     dlg.kept.setChecked(True)

@@ -324,6 +324,9 @@ def test_a_vault_that_is_gone_or_another_is_said_and_gets_nothing(account, fake,
         pc.sync()
     assert e.value.why is vault.Why.GONE and not fake.files, "a job there that nobody could open is no job"
     assert "trash" in vault.fault_words(e.value)
+    assert set(vault.saved_here(pc.online).values()) == {vault.Saved.NOT_YET}, (
+        "nor after a restart, or offline"
+    )
     vault.create(account, "another passphrase")
     n = len(fake.files)
     with pytest.raises(vault.VaultError) as e:
@@ -331,6 +334,7 @@ def test_a_vault_that_is_gone_or_another_is_said_and_gets_nothing(account, fake,
     assert e.value.why is vault.Why.GONE and len(fake.files) == n
     fake.files = kept
     assert not pc.sync().problems, "put back, it goes on"
+    assert set(vault.saved_here(pc.online).values()) == {vault.Saved.COMPLETE}
 
 
 def test_a_sign_in_that_ran_out_is_said_once(account, fake, tmp_path, monkeypatch):

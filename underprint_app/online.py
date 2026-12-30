@@ -185,8 +185,7 @@ class Online(QObject):
                 self._again = True  # the next sync sees them in the library, and notes it
         elif isinstance(ev, Failed):
             self.trouble = ev.problem.message
-            gone = self.trouble == fault_words(VaultError(Why.GONE))
-            self._saved = {} if gone else saved_here(self.folder)
+            self._saved = saved_here(self.folder)
         self.changed.emit()
         if run.phase in (Phase.DONE, Phase.FAILED) and self._again:
             QTimer.singleShot(0, self.sync)
@@ -441,17 +440,18 @@ class OnlineDialog(QDialog):
         """Say it. A Google account stays chosen only while its passphrase may have been mistyped."""
         google, self._google = self._google, None
         if google and words == fault_words(VaultError(Why.NO_VAULT)):
+            empty = f"The Google Drive of {google.email} holds no Underprint jobs yet."
+            ways = f"{empty} Start there, or sign in again to choose another account."
 
             def start_there() -> None:
+                if self.request() is None:
+                    words = f"{empty} To start there, type the passphrase in both fields."
+                    self.msg.show_message(words, "info", ("Start There", start_there))
+                    return
                 self._google = google
                 self.start(new=True)
 
-            self.msg.show_message(
-                f"The Google Drive of {google.email} holds no Underprint jobs yet. Start there, or sign in again "
-                "to choose another account.",
-                "info",
-                ("Start There", start_there),
-            )
+            self.msg.show_message(ways, "info", ("Start There", start_there))
         elif google and words == fault_words(VaultError(Why.WRONG_PASSPHRASE)):
             self._google = google
             self.msg.show_message(
