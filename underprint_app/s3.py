@@ -19,6 +19,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import ClassVar
 from urllib.parse import quote, urlsplit
 
 from underprint.progress import CancelToken, check
@@ -62,8 +63,8 @@ class BucketError(Exception):
             Why.SERVER: "Your online storage answered with an error. Try again later.",
             Why.DAMAGED: "What your online storage holds is not what was saved, so it was not used.",
             Why.FULL: "Your online storage is full. Make room there; what is missing then goes online by itself.",
-            Why.NOT_ALLOWED: "Google did not let Underprint in. Sign in again with Online… on the Jobs page (sign "
-            "out there first, if you are signed in), and allow it on Google's page.",
+            Why.NOT_ALLOWED: "Google did not let Underprint in. Sign in to Google again with Online… on the Jobs "
+            "page, and allow it on Google's page.",
         }[self.why]
 
 
@@ -196,6 +197,7 @@ class BadAddress(ValueError):
 
 @dataclass(frozen=True)
 class Bucket:
+    ONLY_NEW_IS_SURE: ClassVar[bool] = True  # of two that put(only_new) one object, one is always told
     endpoint: str  # https://<account>.r2.cloudflarestorage.com
     name: str
     key_id: str

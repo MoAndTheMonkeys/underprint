@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import shutil
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import partial
 from pathlib import Path
@@ -28,6 +28,8 @@ from . import credentials, drive
 from .driver import RunDriver
 from .model import Browse, Failed, Finished, Phase
 from .runner import EngineProcess, run_google_sign_in, run_open_vault, run_sync
+from .s3 import BucketError
+from .s3 import Why as Fault
 from .search import TRACKS
 from .vault import (
     SHORTEST,
@@ -132,6 +134,13 @@ class Online(QObject):
         self.sync()
         return note
 
+    def renew(self, google: drive.Account) -> str:
+        """Go on with a new Google sign-in. What is here stays, and what waited goes online, once the sync
+        has found the same vault there."""
+        access = replace(self.account.access, connection=google)
+        self.driver.stop_now()
+        return self.sign_in(replace(self.account, access=access))
+
     def sign_out(self) -> bool:
         """Forget the account and remove the jobs that came from online. Nothing online changes, and the
         jobs made on this computer stay. False, with nothing done, while a trace reads them."""
@@ -199,6 +208,7 @@ class OpenRequest:
     details: tuple[str, str, str, str] | None = field(default=None, repr=False)
     code: str = field(default="", repr=False)
     google: drive.Account | None = field(default=None, repr=False)
+    new: bool = False  # they were told that this Google Drive holds no jobs, and want to start there
 
 
 def browse(url: str) -> None:
@@ -228,6 +238,8 @@ class OnlineDialog(QDialog):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
         self.pages = QStackedWidget()
+        self.renew_btn = button("Sign In to Google Again", "primary", None, self.ask_google)
+        self.renew_msg = InlineMessage()
         for page in (self._sign_in_page(), self._recovery_page(), self._account_page()):
             self.pages.addWidget(page)
         root.addWidget(self.pages, 1)
@@ -361,6 +373,7 @@ class OnlineDialog(QDialog):
 
     def _way(self) -> None:
         """Show the form of the way chosen."""
+        self.msg.clear()
         way = self.which.currentText()
         for name, f in self.ways.items():
             f.setVisible(name == way)
@@ -391,37 +404,77 @@ class OnlineDialog(QDialog):
         self.go.setEnabled(self.request() is not None and not busy)
         self.which.setEnabled(not busy)
         self.forms.setEnabled(not busy)
+        self.renew_btn.setEnabled(not busy)
 
-    def start(self) -> None:
+    def start(self, new: bool = False) -> None:
         req = self.request()
         if req is None or self.driver.busy:
             return
-        asks_google = self.which.currentText() == GOOGLE and req.google is None
-        if asks_google and len(req.passphrase.strip()) < SHORTEST:
-            self.msg.show_message(fault_words(VaultError(Why.WEAK)))
+        req = replace(req, new=new)
+        if self.which.currentText() == GOOGLE and req.google is None:
+            if len(req.passphrase.strip()) < SHORTEST:
+                self.msg.show_message(fault_words(VaultError(Why.WEAK)))
+            else:
+                self.ask_google()
             return
-        self.msg.show_message("Asking Google…" if asks_google else "Opening your jobs online…", "info")
+        self._run(run_open_vault, req, "Opening your jobs online…")
+
+    def ask_google(self) -> None:
+        self._google = None
+        self._run(run_google_sign_in, self.client, "Asking Google…")
+
+    def _run(self, target: Callable, req: object, words: str) -> None:
+        self._told().show_message(words, "info")
         try:
-            self.driver.start(
-                EngineProcess(run_google_sign_in, self.client)
-                if asks_google
-                else EngineProcess(run_open_vault, req)
-            )
+            self.driver.start(EngineProcess(target, req))
         except OSError as e:
-            self.msg.show_message(f"Can't sign in: {e}")
+            self._told().show_message(f"Can't sign in: {e}")
         self._ready()
+
+    def _told(self) -> InlineMessage:
+        """Where the page in view says things."""
+        return self.renew_msg if self.online.signed_in else self.msg
+
+    def _failed(self, words: str) -> None:
+        """Say it. A Google account stays chosen only while its passphrase may have been mistyped."""
+        google, self._google = self._google, None
+        if google and words == fault_words(VaultError(Why.NO_VAULT)):
+
+            def start_there() -> None:
+                self._google = google
+                self.start(new=True)
+
+            self.msg.show_message(
+                f"The Google Drive of {google.email} holds no Underprint jobs yet. Start there, or sign in again "
+                "to choose another account.",
+                "info",
+                ("Start There", start_there),
+            )
+        elif google and words == fault_words(VaultError(Why.WRONG_PASSPHRASE)):
+            self._google = google
+            self.msg.show_message(
+                f"That passphrase does not open the jobs of {google.email}.",
+                action=("Use Another Account", self.ask_google),
+            )
+        else:
+            self._told().show_message(words)
 
     def _opened(self, run, ev) -> None:
         if isinstance(ev, Failed):
-            self.msg.show_message(ev.problem.message)
+            self._failed(ev.problem.message)
         elif isinstance(ev, Browse):
-            self.msg.show_message(
+            self._told().show_message(
                 "Google has opened in your browser. Choose your account there and allow Underprint.",
                 "info",
                 ("Open Again", lambda: browse(ev.url)),
             )
             browse(ev.url)
         elif isinstance(ev, Finished) and isinstance(ev.outcome, drive.Account):
+            if self.online.signed_in:
+                self.renew_msg.clear()
+                self._note = self.online.renew(ev.outcome)
+                self._say()
+                return
             self._google = ev.outcome
             QTimer.singleShot(0, self, self._go_on)  # once this run's driver is free
             return
@@ -483,9 +536,13 @@ class OnlineDialog(QDialog):
         """Esc and the close button: the recovery key is not passed by unread."""
         if self.pages.currentIndex() == 1 and not self.kept.isChecked():
             return
+        super().reject()
+
+    def done(self, result: int) -> None:
+        """Closed, whichever way: nothing goes on waiting for Google."""
         self.driver.stop_now()
         self._google = None
-        super().reject()
+        super().done(result)
 
     # ---------- signed in ----------
 
@@ -501,6 +558,8 @@ class OnlineDialog(QDialog):
             [
                 self.where,
                 self.state,
+                self.renew_btn,
+                self.renew_msg,
                 self.sync_btn,
                 label(
                     "Each new job goes online by itself: its key, its names and its evidence (numbers measured "
@@ -522,6 +581,8 @@ class OnlineDialog(QDialog):
         return page
 
     def _show(self) -> None:
+        self.msg.clear()
+        self.renew_msg.clear()
         self.pages.setCurrentIndex(2 if self.online.signed_in else 0)
         self._ready()
         self._say()
@@ -530,11 +591,16 @@ class OnlineDialog(QDialog):
         if (a := self.online.account) is not None:
             google = isinstance(a.access.connection, drive.Account)
             self.where.setText(
-                "Signed in to your Google Drive."
+                f"Signed in to the Google Drive of {a.access.connection.email}."
                 if google
                 else f"Signed in to the bucket “{a.access.connection.bucket}”."
             )
             self.code_btn.setVisible(not google)
+            again = self.online.trouble in (
+                BucketError(Fault.NOT_ALLOWED).words,
+                fault_words(VaultError(Why.GONE)),
+            )
+            self.renew_btn.setVisible(google and again and self.client is not None)
             self.next_note.setText(
                 "On your next computer sign in with the same Google account and the same passphrase."
                 if google
@@ -564,7 +630,12 @@ class OnlineDialog(QDialog):
             self,
             "Sign out on this computer?",
             "Jobs that came from online leave this computer. Those made here stay, and nothing online changes."
-            + (" The last sync did not finish: what it had not sent yet stays only here." if behind else ""),
+            + (
+                " The last sync did not finish: what it had not sent is not online, and a check made here of a job "
+                "from online is lost."
+                if behind
+                else ""
+            ),
             [("Cancel", None), ("Sign Out", self._sign_out, "danger")],
         )
 

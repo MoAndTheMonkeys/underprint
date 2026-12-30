@@ -210,8 +210,8 @@ def run_open_vault(req, q, cancel) -> bool:
         try:
             access = vault.sign_in(conn, said)
         except vault.VaultError as e:
-            if e.why is not vault.Why.NO_VAULT:
-                raise
+            if e.why is not vault.Why.NO_VAULT or (req.google and not req.new):
+                raise  # an empty Google Drive may be another account than the one they meant: they are asked
             access, recovery = vault.create(conn, said)
         return access, "" if req.google else vault.sign_in_code(conn, said), recovery
 

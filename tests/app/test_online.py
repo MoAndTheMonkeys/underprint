@@ -12,7 +12,7 @@ from conftest import InlineEngine
 from fake_bucket import FakeBucket
 from fake_drive import FakeDrive
 from PySide6.QtCore import QFile, QSize, Qt
-from stand_in import save_evidence
+from stand_in import Computer, save_evidence
 
 from underprint.checks import checks_log
 from underprint.embed import Manifest, Recipient
@@ -164,18 +164,24 @@ def test_with_a_google_account_a_job_goes_from_one_computer_to_another(
     dlg = pc.open_online()
     assert dlg.passphrase.isVisible() and not dlg.address.isVisible()
     with_google(dlg)
+    qtbot.waitUntil(lambda: "no Underprint jobs yet" in dlg.msg.text.text(), timeout=30_000)
+    assert google.EMAIL in dlg.msg.text.text() and not google.named("vault.json"), (
+        "it may be the wrong account"
+    )
+    dlg.msg.action.click()
     qtbot.waitUntil(lambda: dlg.pages.currentIndex() == 1, timeout=30_000)
     dlg.kept.setChecked(True)
     dlg.done_btn.click()
     idle(qtbot, pc)
-    assert "Google Drive" in dlg.where.text() and not dlg.code_btn.isVisible(), "there is no code to carry"
+    assert google.EMAIL in dlg.where.text() and not dlg.code_btn.isVisible(), "there is no code to carry"
     assert PASS not in repr(kept) and len(google.opened) == 1
     dlg.accept()
 
     mac = window(make_store("mac"))
     dlg = mac.open_online()
     with_google(dlg, "not the passphrase")
-    qtbot.waitUntil(lambda: "does not open it" in dlg.msg.text.text(), timeout=30_000)
+    qtbot.waitUntil(lambda: "does not open" in dlg.msg.text.text(), timeout=30_000)
+    assert google.EMAIL in dlg.msg.text.text() and dlg.msg.action.text() == "Use Another Account"
     with_google(dlg)
     qtbot.waitUntil(lambda: bool(mac.library.entries), timeout=30_000)
     (e,) = mac.library.entries
@@ -200,6 +206,41 @@ def test_a_person_who_says_no_to_google_hears_what_to_do(
     with_google(dlg)
     qtbot.waitUntil(lambda: "Google did not let" in dlg.msg.text.text(), timeout=30_000)
     assert "bucket" not in dlg.msg.text.text() and dlg.go.isEnabled()
+
+
+def test_another_account_can_be_chosen_after_the_wrong_one(window, make_store, google, kept, qtbot):
+    vault.create(drive.Account(google.CLIENT, google.REFRESH), "somebody else's words")
+    dlg = window(make_store("pc")).open_online()
+    with_google(dlg)
+    qtbot.waitUntil(lambda: "does not open" in dlg.msg.text.text(), timeout=30_000)
+    dlg.msg.action.click()
+    qtbot.waitUntil(lambda: len(google.opened) == 2, timeout=30_000)
+
+
+def test_a_google_sign_in_that_ran_out_is_renewed_and_nothing_here_is_lost(
+    window, make_store, tmp_path, google, kept, qtbot
+):
+    access, _ = vault.create(drive.Account(google.CLIENT, google.REFRESH, google.EMAIL), PASS)
+    pc = Computer(tmp_path / "pc", access)
+    pc.job()
+    pc.sync()
+    w = window(make_store("mac"))
+    w.online.sign_in(online.Account(access, ""))
+    qtbot.waitUntil(lambda: bool(w.library.entries) and not w.online.driver.busy, timeout=30_000)
+    google.REFRESH = "a new one"  # the old one ran out
+    checks_log(w.library.entries[0].manifest).write_text('{"date": "1"}\n', encoding="utf-8")
+    w.online.sync()
+    qtbot.waitUntil(lambda: "Google did not let" in w.online.trouble, timeout=30_000)
+    dlg = w.open_online()
+    assert dlg.renew_btn.isVisible() and "sign out" not in w.online.trouble.lower()
+    dlg.renew_btn.click()
+    qtbot.waitUntil(lambda: not w.online.trouble and w.online.last is not None, timeout=30_000)
+    qtbot.waitUntil(lambda: not w.online.driver.busy, timeout=30_000)
+    assert [k for k in (f["name"] for f in google.files.values()) if k.startswith("checks/")]
+    assert "a new one" in kept[w.online.place] and not dlg.renew_btn.isVisible()
+    w.online.trouble = s3.BucketError(s3.Why.OFFLINE).words
+    dlg._say()
+    assert not dlg.renew_btn.isVisible(), "a new sign-in brings no connection"
 
 
 def test_while_google_is_asked_the_page_can_be_opened_again_and_the_wait_ended(

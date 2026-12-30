@@ -70,6 +70,35 @@ def test_of_two_files_with_one_key_the_first_made_is_the_one_whatever_the_order_
     assert [(o.key, o.size) for o in store.list("")] == [("vault.json", 9)]
 
 
+def hides(fake, monkeypatch, *ids):
+    """Google lists a new file a moment late: these are not listed yet."""
+    shown = fake._list
+
+    def late(h, q):
+        files, hidden = fake.files, {i: f for i, f in fake.files.items() if i in ids or "*" in ids}
+        fake.files = {i: f for i, f in files.items() if i not in hidden}
+        try:
+            shown(h, q)
+        finally:
+            fake.files = files
+
+    monkeypatch.setattr(fake, "_list", late)
+
+
+def test_a_new_file_google_does_not_list_yet_is_there_all_the_same(store, fake, monkeypatch):
+    hides(fake, monkeypatch, "*")
+    store.put("vault.json", b"mine", only_new=True)
+    assert fake.named("vault.json") == [b"mine"]
+
+
+def test_a_file_that_is_gone_already_is_deleted(store, fake):
+    store.put("a", b"1")
+    (id_,) = [o.etag for o in store.list("a")]
+    store._drop(id_)
+    store._drop(id_)
+    assert store.head("a") is None
+
+
 def test_everything_is_in_one_folder_that_says_what_it_is(store, fake):
     """A person sees these files in their Drive, among their own."""
     store.put("vault.json", b"a")
@@ -90,6 +119,7 @@ def test_a_put_over_a_file_leaves_one(store, fake):
 
 
 def test_a_file_that_was_made_though_its_answer_was_lost_is_not_another_computers(store, fake):
+    store.put("another", b"so the folder is there")
     answers = fake._shown
     lost = [True]
 
@@ -137,6 +167,7 @@ PIECE = 256 << 10  # Google takes parts of a multiple of this
 
 def test_a_large_file_goes_up_in_parts_and_comes_down_whole(store, fake, tmp_path, monkeypatch):
     monkeypatch.setattr(drive, "PART", PIECE)
+    monkeypatch.setattr(drive, "WHOLE", PIECE)
     data, heard = bytes(range(256)) * 2500, []
     store.upload("evidence/a", data, tick=heard.append)
     assert all("parents" in f for f in fake.files.values() if f["name"] == "evidence/a")
@@ -150,6 +181,7 @@ def test_a_large_file_goes_up_in_parts_and_comes_down_whole(store, fake, tmp_pat
 
 def test_a_part_that_arrived_though_its_answer_was_lost_is_not_sent_twice(store, fake, monkeypatch):
     monkeypatch.setattr(drive, "PART", PIECE)
+    monkeypatch.setattr(drive, "WHOLE", PIECE)
     data, part, lost = bytes(range(256)) * 2500, fake._part, [True]
 
     def cut(h, uid, body):
@@ -166,6 +198,7 @@ def test_a_part_that_arrived_though_its_answer_was_lost_is_not_sent_twice(store,
 
 def test_an_upload_that_is_stopped_or_refused_leaves_nothing(store, fake, monkeypatch):
     monkeypatch.setattr(drive, "PART", PIECE)
+    monkeypatch.setattr(drive, "WHOLE", PIECE)
     data, stop = b"z" * (PIECE * 2 + 5), threading.Event()
     with pytest.raises(Cancelled):
         store.upload("evidence/a", data, tick=lambda n: stop.set(), cancel=stop)
@@ -176,9 +209,20 @@ def test_an_upload_that_is_stopped_or_refused_leaves_nothing(store, fake, monkey
     assert e.value.why is s3.Why.FULL and not fake.named("evidence/a") and not fake.uploads
 
 
+def test_an_upload_that_gets_nowhere_ends(store, fake, monkeypatch):
+    monkeypatch.setattr(drive, "PART", PIECE)
+    monkeypatch.setattr(drive, "WHOLE", PIECE)
+    monkeypatch.setattr(fake, "_part", lambda h, uid, body: h._answer(308))  # "go on", with nothing kept
+    heard = []
+    with pytest.raises(s3.BucketError) as e:
+        store.upload("evidence/a", b"z" * (PIECE + 1), tick=heard.append)
+    assert e.value.why is s3.Why.OFFLINE and not heard and not fake.named("evidence/a")
+
+
 def test_an_upload_is_sent_to_google_alone(store, fake, monkeypatch):
     """Google says where the parts go. An answer that names another address gets nothing of the file."""
     monkeypatch.setattr(drive, "PART", PIECE)
+    monkeypatch.setattr(drive, "WHOLE", PIECE)
     fake.address = "http://127.0.0.1:9"
     with pytest.raises(s3.BucketError) as e:
         store.upload("evidence/a", b"z" * (PIECE + 1))
@@ -194,7 +238,7 @@ def account(fake, monkeypatch):
     monkeypatch.setattr(vault, "SCRYPT_N", 1 << 10)
     monkeypatch.setattr(drive, "API", fake.address)
     monkeypatch.setattr(drive, "TOKEN_URL", f"{fake.address}/token")
-    return drive.Account(fake.CLIENT, fake.REFRESH)
+    return drive.Account(fake.CLIENT, fake.REFRESH, fake.EMAIL)
 
 
 def test_a_job_made_on_one_computer_can_be_traced_on_another_with_the_same_google_account(
@@ -217,6 +261,62 @@ def test_a_job_made_on_one_computer_can_be_traced_on_another_with_the_same_googl
     assert vault.sign_in(account, recovery) == access
 
 
+def test_two_computers_that_save_one_job_unseen_by_each_other_end_with_one_story(
+    account, fake, tmp_path, monkeypatch
+):
+    """Google may list a new file late, so both hear that theirs is the one. The next sync finds out."""
+    access, _ = vault.create(account, "correct horse battery")
+    pc, mac = Computer(tmp_path / "pc", access), Computer(tmp_path / "mac", access)
+    pc.job(evidence=False)
+    mac.job()
+    pc.sync()
+    (first,) = [i for i, f in fake.files.items() if f["name"].startswith("jobs/")]
+    with monkeypatch.context() as m:
+        hides(fake, m, first)
+        mac.sync()
+    assert len([f for f in fake.files.values() if f["name"].endswith("/000001")]) == 2
+    mac.sync()
+    got = Computer(tmp_path / "third", access)
+    (job,) = got.sync().pulled
+    assert Manifest.load(job.manifest).evidence is not None, "what the second one saved is not lost"
+    n = len(fake.log)
+    mac.sync()
+    mac.sync()
+    assert not [p for m, p in fake.log[n:] if m != "GET" and "/files" in p], "and it is settled"
+
+
+def test_a_vault_that_is_gone_or_another_is_said_and_gets_nothing(account, fake, tmp_path):
+    """The folder is among the person's own files: they may put it in the trash."""
+    access, _ = vault.create(account, "correct horse battery")
+    pc = Computer(tmp_path / "pc", access)
+    pc.job()
+    pc.sync()
+    kept = dict(fake.files)
+    fake.files.clear()
+    with pytest.raises(vault.VaultError) as e:
+        pc.sync()
+    assert e.value.why is vault.Why.GONE and not fake.files, "a job there that nobody could open is no job"
+    assert "trash" in vault.fault_words(e.value)
+    vault.create(account, "another passphrase")
+    n = len(fake.files)
+    with pytest.raises(vault.VaultError) as e:
+        pc.sync()
+    assert e.value.why is vault.Why.GONE and len(fake.files) == n
+    fake.files = kept
+    assert not pc.sync().problems, "put back, it goes on"
+
+
+def test_a_sign_in_that_ran_out_is_said_once(account, fake, tmp_path, monkeypatch):
+    access, _ = vault.create(account, "correct horse battery")
+    pc = Computer(tmp_path / "pc", access)
+    pc.job()
+    pc.job(name="Second", key=b"2" * 32)
+    fake.fail = lambda m, path, q: (401, "authError") if m == "POST" else None
+    with pytest.raises(s3.BucketError) as e:
+        pc.sync()
+    assert e.value.why is s3.Why.NOT_ALLOWED
+
+
 def test_a_computer_stays_signed_in_to_google_between_starts(account):
     access, _ = vault.create(account, "correct horse battery")
     assert vault.Access.loads(access.dumps()) == access
@@ -234,6 +334,9 @@ def test_signing_in_with_google_opens_their_page_and_gives_the_account(account, 
     )
     assert (
         fake.asked["redirect_uri"].startswith("http://127.0.0.1:") and fake.asked["response_type"] == "code"
+    )
+    assert fake.asked["prompt"] == "select_account consent", (
+        "they choose the account, and each computer gets a lasting sign-in"
     )
     assert fake.asked["code_challenge_method"] == "S256" and fake.asked["access_type"] == "offline"
     fake.going.join(5)

@@ -20,9 +20,9 @@ import secrets
 import urllib.error
 import urllib.request
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import NamedTuple
+from typing import ClassVar, NamedTuple
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
 from underprint.progress import CancelToken, check
@@ -34,11 +34,17 @@ SCOPE = "https://www.googleapis.com/auth/drive.file"
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 API, TOKEN_URL = "https://www.googleapis.com", "https://oauth2.googleapis.com/token"
 FILES, UPLOAD = "/drive/v3/files", "/upload/drive/v3/files"
+WHOLE = 5 << 20  # up to this many bytes in one request, as Google asks; more goes in parts
 PART = 16 << 20  # bytes per part of a large file: a multiple of 256 KiB, as Google asks
 ABOUT = "id,size,createdTime,appProperties"
 FOLDER = "application/vnd.google-apps.folder"
 FOLDER_NAME = "Underprint (your jobs, encrypted: keep this folder)"
 CLIENT_ENV = "UNDERPRINT_GOOGLE_CLIENT"
+
+
+def _age(f: dict) -> tuple[str, str]:
+    """Every computer orders the files of one key by this; the first is the object."""
+    return f["createdTime"], f["id"]
 
 
 class Client(NamedTuple):
@@ -84,16 +90,18 @@ class Account:
 
     client: Client = field(repr=False)
     refresh_token: str = field(repr=False)
+    email: str = ""  # whose Drive it is, for the person to see
 
     def open(self) -> Drive:
         return Drive(self.client, self.refresh_token, API, TOKEN_URL)
 
     def to_raw(self) -> dict[str, str]:
-        return dict(kind="google", **self.client.form(), refresh_token=self.refresh_token)
+        return dict(kind="google", **self.client.form(), refresh_token=self.refresh_token, email=self.email)
 
     @staticmethod
     def from_raw(d: dict) -> Account:
-        return Account(Client(str(d["client_id"]), str(d["client_secret"])), str(d["refresh_token"]))
+        client = Client(str(d["client_id"]), str(d["client_secret"]))
+        return Account(client, str(d["refresh_token"]), str(d["email"]))
 
 
 def _open(method: str, url: str, body: bytes = b"", **headers: str):
@@ -118,7 +126,7 @@ def _token(url: str, **form: str) -> dict:
 
 # ---------- Sign in with Google ----------
 
-DONE = "You are signed in. Go back to Underprint; you can close this page."
+DONE = "Google has answered. Go back to Underprint; you can close this page."
 NOT_DONE = "Underprint was not allowed in. Go back to Underprint to try again."
 
 
@@ -146,12 +154,15 @@ def sign_in(client: Client, show: Callable[[str], object], cancel: CancelToken |
             self.end_headers()
             self.wfile.write(body)
 
-    with http.server.HTTPServer((LOOPBACK, 0), Handler) as here:
+    with http.server.ThreadingHTTPServer((LOOPBACK, 0), Handler) as here:
         here.timeout = 0.2
         back = f"http://{LOOPBACK}:{here.server_port}"
         proof = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
         ask = dict(client_id=client.id, redirect_uri=back, response_type="code", scope=SCOPE, state=state)
         ask |= dict(code_challenge=proof, code_challenge_method="S256", access_type="offline")
+        ask |= dict(
+            prompt="select_account consent"
+        )  # without "consent" a second computer may get no lasting one
         show(f"{AUTH_URL}?{urlencode(ask)}")
         while not answer:
             check(cancel)
@@ -162,11 +173,13 @@ def sign_in(client: Client, show: Callable[[str], object], cancel: CancelToken |
     got = _token(TOKEN_URL, grant_type="authorization_code", **form)
     if SCOPE not in got.get("scope", "").split() or not got.get("refresh_token"):
         raise BucketError(Why.NOT_ALLOWED, "Underprint may not keep files there")
-    return Account(client, got["refresh_token"])
+    account = Account(client, got["refresh_token"])
+    return replace(account, email=account.open().whose())
 
 
 @dataclass
 class Drive:
+    ONLY_NEW_IS_SURE: ClassVar[bool] = False  # Google may list a new file late: `vault` looks once more
     client: Client = field(repr=False)
     refresh_token: str = field(repr=False)
     api: str = API
@@ -207,6 +220,11 @@ class Drive:
             raise BucketError(Why.DAMAGED, "larger than anything Underprint keeps there")
         return data
 
+    def whose(self) -> str:
+        """The address of the person whose Drive it is."""
+        said = self._ask("GET", "/drive/v3/about", {"fields": "user(emailAddress)"})
+        return str(json.loads(said)["user"]["emailAddress"])
+
     # ---------- files ----------
 
     def _files(self, key: str | None = None) -> list[dict]:
@@ -223,7 +241,7 @@ class Drive:
             d = json.loads(self._ask("GET", FILES, ask))
             out += d["files"]
             if not d.get("nextPageToken"):
-                return sorted(out, key=lambda f: (f["createdTime"], f["id"]))
+                return sorted(out, key=_age)
             ask["pageToken"] = d["nextPageToken"]
 
     def _file(self, key: str) -> dict:
@@ -263,8 +281,8 @@ class Drive:
         if only_new and before:
             raise BucketError(Why.CHANGED, key)
         made = self._make(key, data)
-        if only_new and (first := self._file(key)["id"]) != made:
-            self._drop(made)
+        if only_new and (first := min([made, *self._files(key)], key=_age)["id"]) != made["id"]:
+            self._drop(made["id"])
             if self._read(first) != data:  # else it is this one's own, made by a try whose answer was lost
                 raise BucketError(Why.CHANGED, key)
         for f in before:
@@ -288,8 +306,8 @@ class Drive:
             {"name": key, "appProperties": {"underprint": key}, "parents": [self._folder]}
         ).encode()
 
-    def _make(self, key: str, data: bytes) -> str:
-        """A new file; its id."""
+    def _make(self, key: str, data: bytes) -> dict:
+        """A new file, as Google then describes it."""
         edge = f"underprint{os.urandom(12).hex()}"
         body = (
             f"--{edge}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n".encode() + self._about(key)
@@ -297,11 +315,17 @@ class Drive:
             + f"\r\n--{edge}--".encode()
         )  # fmt: skip
         kind = f"multipart/related; boundary={edge}"
-        said = self._ask("POST", UPLOAD, {"uploadType": "multipart", "fields": "id"}, body, Content_Type=kind)
-        return json.loads(said)["id"]
+        said = self._ask(
+            "POST", UPLOAD, {"uploadType": "multipart", "fields": ABOUT}, body, Content_Type=kind
+        )
+        return json.loads(said)
 
     def _drop(self, id_: str) -> None:
-        self._ask("DELETE", f"{FILES}/{id_}", {})
+        try:
+            self._ask("DELETE", f"{FILES}/{id_}", {})
+        except BucketError as e:
+            if e.why is not Why.NOT_FOUND:  # gone already: another computer's doing, or a lost answer's
+                raise
 
     def delete(self, key: str) -> None:
         for f in self._files(key):
@@ -317,7 +341,7 @@ class Drive:
         cancel: CancelToken | None = None,
     ) -> None:
         """Send bytes in parts; the object appears whole or not at all. `tick` hears the bytes sent."""
-        if len(data) <= PART:
+        if len(data) <= WHOLE:
             self.put(key, data)
             tick(len(data))
             return
@@ -363,7 +387,7 @@ class Drive:
                     raise
                 with e:
                     have = re.fullmatch(r"bytes=0-(\d+)", e.headers.get("Range") or "")
-                    return int(have[1]) + 1 if have else 0
+                    return int(have[1]) + 1 if have else 0  # of the bytes, not of this part
 
         def once() -> int:
             nonlocal again
@@ -371,7 +395,9 @@ class Drive:
                 return have
             again = True
             part = data[at : at + PART]
-            return ask(f"bytes {at}-{at + len(part) - 1}/{size}", part)
+            if (have := ask(f"bytes {at}-{at + len(part) - 1}/{size}", part)) <= at:
+                raise http.client.HTTPException("the part did not arrive")
+            return have
 
         return tried(once, cancel, _refusal)
 

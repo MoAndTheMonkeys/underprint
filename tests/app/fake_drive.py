@@ -17,6 +17,7 @@ from underprint_app.drive import Client
 
 class FakeDrive:
     CLIENT, REFRESH = Client("test-client", "test-client-secret"), "test-refresh-token"
+    EMAIL = "name.one@example.com"
 
     def __init__(self, page: int = 1000):
         self.files: dict[str, dict] = {}  # id: name, appProperties, createdTime, data
@@ -140,6 +141,8 @@ class FakeDrive:
         if path == "/upload/drive/v3/files" and h.command == "DELETE":
             self.uploads.pop(q["upload_id"], None)
             return h._answer(499)
+        if path == "/drive/v3/about":
+            return h._answer(200, {"user": {"emailAddress": self.EMAIL}})
         if path == "/drive/v3/files" and h.command == "GET":
             return self._list(h, q)
         if path == "/drive/v3/files" and h.command == "POST":  # a file with no content: a folder
