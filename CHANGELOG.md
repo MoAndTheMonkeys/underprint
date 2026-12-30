@@ -4,6 +4,8 @@ Each version's section is also the text of its GitHub Release (`tools/release_no
 
 ## Unreleased
 
+- **Underprint looks like its logo.** It opens on the logo, large, and every page has it at the top left: press it to go to the Mark page. The page buttons moved from the bottom of the window to the top, beside it.
+- **Buttons and selections are now the logo's cream** instead of amber. Amber now always means a warning. To have the old colour back, choose Amber under Preferences > Appearance.
 - **You may share your own Windows build.** OpenCV on Windows has a library of Intel's inside whose source is not public. The licence now says plainly that you may pass on Underprint with it.
 - **A copy of a key file keeps its evidence.** When a job kept online took newer evidence, the older evidence was removed even while another copy of its key file in the same folder still used it.
 

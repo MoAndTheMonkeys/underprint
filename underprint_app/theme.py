@@ -38,11 +38,12 @@ C = dict(
     dim="#a1a1a9",  # secondary text: labels, headers, tool buttons
     faint="#89898f",  # hints, counts, timecodes: the quietest text that still reads at 4.5:1
     disabled="#5c5c64",  # disabled controls only (WCAG asks no contrast of an inactive control)
-    accent="#e8a33d",
-    accent_hi="#f2b65a",
-    accent_lo="#c98a2b",
+    accent="#fff9ec",  # Paper, the logo's own colour
+    accent_hi="#ffffff",
+    accent_lo="#d6cdb8",
     on_accent="#17171a",
-    select="#3b3226",
+    select="#3a3833",
+    warn="#e8a33d",  # a warning: amber whatever the accent is
     red="#e56f68",
     green="#4cb276",
     blue="#5696dd",
@@ -52,11 +53,11 @@ C = dict(
     well="#19191c",  # sunk boxes: the drop zone, result cards
     log="#151517",
     handle="#3a3a40",  # a scroll bar's handle
-    accent_off="#4a3d2a",  # the main button while it cannot be pressed
-    accent_off_text="#8d7a5c",
-    accent_wash="#201c16",  # the drop zone with a file held over it
+    accent_off="#45433e",  # the main button while it cannot be pressed
+    accent_off_text="#989489",
+    accent_wash="#22211f",  # the drop zone with a file held over it
 )
-TONE = {"positive": C["green"], "warning": C["accent"], "neutral": C["dim"], "info": C["blue"]}
+TONE = {"positive": C["green"], "warning": C["warn"], "neutral": C["dim"], "info": C["blue"]}
 
 # Every text colour and the backgrounds it is drawn on (palette names or #hex). Each pair reads at
 # 4.5:1 or more (WCAG AA): tests/app/test_theme.py checks them, and that the sheet below gives
@@ -68,6 +69,7 @@ TEXT_ON = {
     "faint": ["window", "panel", "header", "viewer", "alt"],
     "accent": ["window", "panel", "header", "raised", "select", "alt"],
     "accent_hi": ["raised", "select", "hover"],
+    "warn": ["window", "panel", "header", "raised", "select", "alt"],
     "red": ["window", "panel", "header", "raised", "#3a2321", "alt"],
     "green": ["window", "panel", "header", "raised", "alt"],
     "blue": ["window", "panel", "header", "raised"],
@@ -114,7 +116,8 @@ MAINS = (
     ("Umber", "#241f1a"),
 )
 ACCENTS = (
-    ("Amber", C["accent"]),
+    ("Paper", C["accent"]),
+    ("Amber", "#e8a33d"),
     ("Blue", "#4a9eff"),
     ("Teal", "#2fb8ac"),
     ("Green", "#4cb276"),
@@ -215,7 +218,7 @@ def set_colours(main: str = "", accent: str = "") -> None:
     """Make the palette for these colours the one in use. Call it before the pages are made (the
     app does, at its start): some of them take their colours as they are first read."""
     C.update(palette(main, accent))
-    TONE.update(positive=C["green"], warning=C["accent"], neutral=C["dim"], info=C["blue"])
+    TONE.update(positive=C["green"], warning=C["warn"], neutral=C["dim"], info=C["blue"])
 
 
 def asset(*parts: str) -> Path:
@@ -343,8 +346,8 @@ QPushButton[kind="bar-danger"]:hover { background: #3a2321; border-color: $red; 
 QPushButton[kind="bar"]:disabled, QPushButton[kind="bar-accent"]:disabled, QPushButton[kind="bar-danger"]:disabled {
     color: $disabled; background: $panel; border-color: $header; }
 QPushButton[kind="link"] { background: transparent; border: none; color: $accent; padding: 0; min-height: 18px;
-    text-align: left; }
-QPushButton[kind="link"]:hover, QPushButton[kind="link"]:focus { color: $accent_hi; text-decoration: underline; }
+    text-align: left; text-decoration: underline; }
+QPushButton[kind="link"]:hover, QPushButton[kind="link"]:focus { color: $accent_hi; }
 QPushButton[kind="link"]:disabled { color: $disabled; background: transparent; }
 #ToolRow { background: $panel; border-bottom: 1px solid $line; }
 #AddName { min-height: 26px; padding-left: 4px; }
@@ -405,13 +408,20 @@ QListWidget#PrefsNav { background: $header; border: none; border-right: 1px soli
 QListWidget#PrefsNav::item { min-height: 28px; padding: 0 14px; color: $dim; }
 QListWidget#PrefsNav::item:selected { background: $select; color: $accent_hi; border-left: 2px solid $accent; }
 
-#PageBar { background: $window; border-top: 1px solid $line; }
+#PageBar { background: $window; border-bottom: 1px solid $line; }
 #PageBar QWidget { background: transparent; }
 #PageButton { background: transparent; border: none; color: $dim; font-size: 10px; font-weight: 600;
     letter-spacing: 0.8px; padding: 4px 18px 3px 18px; min-width: 64px; border-radius: 0; }
 #PageButton:hover { color: $text; background: transparent; }
 #PageButton:checked { color: $accent; }
-#Wordmark { color: $faint; font-size: 11px; font-weight: 600; letter-spacing: 1.2px; }
+#Brand { border: 1px solid transparent; border-radius: 6px; padding: 0; }
+#Brand:focus { border-color: $accent_lo; }
+#Wordmark { color: $text; font-size: 17px; font-weight: 600; }
+#Version { color: $faint; font-size: 11px; }
+#Welcome { background: transparent; }
+#WelcomeName { color: $accent; font-size: 40px; font-weight: 600; }
+#WelcomeLine { color: $text; font-size: 15px; }
+#Maker { color: $faint; font-size: 11px; }
 
 #Viewer { background: $viewer; }
 #ViewerTitle { background: $header; border-bottom: 1px solid $line; min-height: 28px; max-height: 28px; }
@@ -521,16 +531,21 @@ EYE_RADIUS = 28.08
 SMALL_MARK = 24  # px: up to here the mark's plainer drawing (tools/make_app_icon.py)
 
 
+def logo(px: int, dpr: float = 1.0) -> QPixmap:
+    """The approved logo as it is drawn, for inside the app: `mark` has an edge round its tile, for a
+    taskbar as dark as the tile."""
+    return _pixmap("logo", "", px, dpr)
+
+
 def mark(px: int, dpr: float = 1.0) -> QPixmap:
     """The app's mark, `px` wide on screen."""
     return _pixmap("app-small" if px <= SMALL_MARK else "app", "", px, dpr)
 
 
-def mark_looking(px: int, dpr: float, dx: float, dy: float, lid: float) -> QPixmap:
-    """The mark with its eye `dx`, `dy` away from its place, in the drawing's 512 units, and its `lid`
+def logo_looking(px: int, dpr: float, dx: float, dy: float, lid: float) -> QPixmap:
+    """The logo with its eye `dx`, `dy` away from its place, in the drawing's 512 units, and its `lid`
     open (1) to shut (0)."""
-    name = "app-small" if px <= SMALL_MARK else "app"
-    lines, eye = asset("icons", f"{name}.svg").read_text(encoding="utf-8").split(EYE_PATH)
+    lines, eye = asset("icons", "logo.svg").read_text(encoding="utf-8").split(EYE_PATH)
     right, y = (float(v) for v in eye.split("M", 1)[1].split("C", 1)[0].split())
     x = right - EYE_RADIUS
     turn = f"translate({x + dx:.2f} {y + dy:.2f}) scale(1 {lid:.3f}) translate({-x:.2f} {-y:.2f})"

@@ -18,7 +18,7 @@ from underprint.video import available_encoders
 from . import changelog, engine, runner, theme, update
 from .jobs_page import JobsPage
 from .mark_page import MarkPage
-from .model import Finished, Library, LibraryEntry, Preferences, app_title, unproven_words
+from .model import MAKER, Finished, Library, LibraryEntry, Preferences, app_title, unproven_words
 from .online import Online, OnlineDialog
 from .prefs import PrefsDialog
 from .runner import interrupted_renders, owned
@@ -114,12 +114,14 @@ class MainWindow(QMainWindow):
             [("Mark", "page-mark"), ("Trace", "page-trace"), ("Jobs", "page-jobs")], [gear]
         )
         self.page_bar.page_changed.connect(self.show_page)
+        self.page_bar.home.connect(lambda: self.show_page(MARK))
+        self.mark.viewer.filled.connect(lambda _: self._show_brand())
         central = QWidget()
         lay = QVBoxLayout(central)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
-        lay.addWidget(self.stack, 1)
         lay.addWidget(self.page_bar)
+        lay.addWidget(self.stack, 1)
         self.setCentralWidget(central)
 
         self._menus()
@@ -226,12 +228,18 @@ class MainWindow(QMainWindow):
             self.trace.left()
         self.stack.setCurrentIndex(i)
         self.page_bar.select(i)
+        self._show_brand()
         for a, pages in self._page_actions.items():
             a.setEnabled(i in pages)
         if i == TRACE:
             self.trace.refresh()
         if i == JOBS:
             self.jobs.refresh()
+
+    def _show_brand(self) -> None:
+        """The logo in the bar, on every page but the first screen: that one shows it large."""
+        first = self.stack.currentIndex() == MARK and self.mark.viewer.facts is None
+        self.page_bar.brand.setVisible(not first)
 
     # ---------- library ----------
 
@@ -331,7 +339,7 @@ class MainWindow(QMainWindow):
         return Sheet(
             self,
             f"Underprint {engine.ENGINE_VERSION}",
-            "Mo Hilaly's forensic watermark.<br><br>One copy per recipient, each with their name on "
+            f"{MAKER}.<br><br>Mo Hilaly's forensic watermark. One copy per recipient, each with their name on "
             "screen and a hidden fingerprint; a leaked file is traced back to whose copy it was, with a "
             "stated bound on the chance of naming the wrong person.<br><br>Copyright (c) 2026 Mo Hilaly. Free software under the GNU Affero "
             f"General Public License, version 3, with no warranty. Source: github.com/{update.REPO}<br><br>"

@@ -132,6 +132,7 @@ from .widgets import (
     EmptyState,
     FactsGrid,
     InlineMessage,
+    Mark,
     Panel,
     Section,
     button,
@@ -369,7 +370,11 @@ class StepsView(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(4, 24, 4, 0)
         lay.setSpacing(12)
-        lay.addWidget(label("Searching every job on this computer", name="Headline"))
+        head = QHBoxLayout()
+        head.setSpacing(16)
+        head.addWidget(Mark(72, waiting=True))
+        head.addWidget(label("Searching every job on this computer", name="Headline"), 1)
+        lay.addLayout(head)
         grid = QGridLayout()
         grid.setHorizontalSpacing(10)
         grid.setVerticalSpacing(10)

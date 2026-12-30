@@ -80,6 +80,11 @@ def unreadable(c: dict) -> list:
     ]
 
 
+def test_the_accent_is_the_logos_own_colour():
+    logo = theme.asset("icons", "logo.svg").read_text(encoding="utf-8")
+    assert f'fill="{theme.DEFAULTS["accent"].upper()}"' in logo
+
+
 def test_with_no_colour_chosen_the_palette_is_the_one_it_always_was():
     assert theme.palette() == theme.DEFAULTS == theme.palette(theme.MAINS[0][1], theme.ACCENTS[0][1])
     assert theme.palette("nonsense", "#12") == theme.DEFAULTS, "what is no colour changes nothing"
@@ -127,7 +132,9 @@ def test_a_main_colour_tints_the_panels_and_an_accent_the_buttons():
 
 def test_the_colours_chosen_are_the_ones_the_app_wears(qapp, own_colours):
     theme.set_colours("#131a2c", "#4a9eff")
-    assert theme.C["accent"] == "#4a9eff" and theme.TONE["warning"] == "#4a9eff"
+    assert theme.C["accent"] == "#4a9eff" and theme.TONE["warning"] == theme.DEFAULTS["warn"], (
+        "a warning keeps its amber"
+    )
     sheet = theme.stylesheet()
     assert "#4a9eff" in sheet and theme.DEFAULTS["accent"] not in sheet
     assert "#131a2c" in sheet and theme.DEFAULTS["panel"] not in sheet, "no surface keeps the old grey"
