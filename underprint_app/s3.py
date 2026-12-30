@@ -41,12 +41,13 @@ class Why(enum.Enum):
     CHANGED = "changed"  # another computer wrote it first
     SERVER = "server"  # the service failed, or answered with something else
     DAMAGED = "damaged"  # not the size it was sent at
+    FULL = "full"  # the storage has no room left
 
 
 class BucketError(Exception):
-    def __init__(self, why: Why, detail: str = ""):
+    def __init__(self, why: Why, detail: str = "", again: bool = False):
         super().__init__(f"{why.value}: {detail}" if detail else why.value)
-        self.why = why
+        self.why, self.again = why, again  # again: the same request may succeed a little later
 
     @property
     def words(self) -> str:
@@ -59,6 +60,7 @@ class BucketError(Exception):
             Why.CHANGED: "Another computer changed it first. Try again.",
             Why.SERVER: "Your online storage answered with an error. Try again later.",
             Why.DAMAGED: "What your online storage holds is not what was saved, so it was not used.",
+            Why.FULL: "Your online storage is full. Make room there; what is missing then goes online by itself.",
         }[self.why]
 
 
@@ -69,7 +71,7 @@ class Object:
     etag: str
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
+class NoRedirect(urllib.request.HTTPRedirectHandler):
     """A signed request goes where it was signed for, never on to another address."""
 
     def redirect_request(self, *a, **k):
@@ -109,6 +111,68 @@ def _why(code: int) -> Why:
     return {401: Why.DENIED, 403: Why.DENIED, 404: Why.NOT_FOUND, 409: Why.CHANGED, 412: Why.CHANGED}.get(
         code, Why.SERVER
     )
+
+
+def refusal(e: urllib.error.HTTPError) -> BucketError:
+    return BucketError(_why(e.code), f"HTTP {e.code} {_code(e)}", again=e.code >= 500 or e.code == 429)
+
+
+def tried(
+    work: Callable,
+    cancel: CancelToken | None = None,
+    read: Callable[[urllib.error.HTTPError], BucketError] | None = None,
+):
+    """`work`, again after a pause when the network or the server failed; any other answer is final.
+    `read` tells what an answer that is an error means."""
+    for pause in (*PAUSES_S, None):
+        check(cancel)
+        try:
+            return work()
+        except urllib.error.HTTPError as e:
+            with e:
+                err = (read or refusal)(e)
+            again = err.again
+        except (OSError, http.client.HTTPException) as e:
+            err, again = BucketError(Why.OFFLINE, f"{type(e).__name__}: {e}"), True
+        if not again or pause is None:
+            raise err
+        time.sleep(pause)
+    raise AssertionError("the last pause is None")
+
+
+def fetch(
+    part: Callable,
+    to: Path,
+    size: int,
+    tick: Callable[[int], None],
+    cancel: CancelToken | None,
+    read: Callable[[urllib.error.HTTPError], BucketError] | None = None,
+) -> None:
+    """Write the `size` bytes that `part(at)` answers with, from byte `at` on, to the file `to`, going on from
+    where a broken connection stopped. Nothing is left when it fails."""
+    try:
+        with open(to, "wb") as f:
+
+            def go_on():
+                at = f.tell()
+                with part(at) as r:
+                    if at and r.status != 206:
+                        raise BucketError(Why.SERVER, "it sent the file from its start again")
+                    while block := r.read(READ):
+                        check(cancel)
+                        if f.tell() + len(block) > size:
+                            raise BucketError(Why.DAMAGED, "longer than it was sent")
+                        f.write(block)
+                        tick(len(block))
+                if f.tell() < size:
+                    raise http.client.IncompleteRead(b"", size - f.tell())
+
+            tried(go_on, cancel, read)
+            f.flush()
+            os.fsync(f.fileno())
+    except BaseException:
+        to.unlink(missing_ok=True)
+        raise
 
 
 def _find(xml: bytes, name: str) -> list[ET.Element]:
@@ -173,24 +237,7 @@ class Bucket:
             f"{base}{path}{'?' + q if q else ''}", body or None, headers, method=method
         )
         roots = urllib.request.HTTPSHandler(context=update.tls())  # a packaged Mac app finds none by itself
-        return urllib.request.build_opener(_NoRedirect, roots).open(req, timeout=TIMEOUT_S)
-
-    def _tried(self, work: Callable, cancel: CancelToken | None = None):
-        """`work`, again after a pause when the network or the server failed; any other answer is final."""
-        for pause in (*PAUSES_S, None):
-            check(cancel)
-            try:
-                return work()
-            except urllib.error.HTTPError as e:
-                with e:
-                    err = BucketError(_why(e.code), f"HTTP {e.code} {_code(e)}")
-                again = e.code >= 500 or e.code == 429
-            except (OSError, http.client.HTTPException) as e:
-                err, again = BucketError(Why.OFFLINE, f"{type(e).__name__}: {e}"), True
-            if not again or pause is None:
-                raise err
-            time.sleep(pause)
-        raise AssertionError("the last pause is None")
+        return urllib.request.build_opener(NoRedirect, roots).open(req, timeout=TIMEOUT_S)
 
     def _ask(
         self, method: str, key: str, query=None, body: bytes = b"", cancel: CancelToken | None = None, **extra
@@ -204,7 +251,7 @@ class Bucket:
                     raise BucketError(Why.DAMAGED, "larger than anything Underprint keeps there")
                 return data, {k.lower(): v for k, v in r.headers.items()}
 
-        return self._tried(once, cancel)
+        return tried(once, cancel)
 
     # ---------- small objects ----------
 
@@ -303,35 +350,15 @@ class Bucket:
         tick: Callable[[int], None] = lambda n: None,
         cancel: CancelToken | None = None,
     ) -> None:
-        """Fetch an object of `size` bytes to the file `to` (its caller's to name), going on from where
-        a broken connection stopped. Nothing is left when it fails."""
-        to = Path(to)
+        """Fetch an object of `size` bytes to the file `to` (its caller's to name): `fetch`."""
         etag: list[str] = []
-        try:
-            with open(to, "wb") as f:
 
-                def go_on():
-                    at = f.tell()
-                    extra = {"range": f"bytes={at}-", "if-match": etag[0]} if at else {}
-                    with self._open("GET", key, {}, b"", extra) as r:
-                        if at and r.status != 206:
-                            raise BucketError(Why.SERVER, "it sent the file from its start again")
-                        etag[:] = [r.headers.get("ETag", "")]
-                        while block := r.read(READ):
-                            check(cancel)
-                            if f.tell() + len(block) > size:
-                                raise BucketError(Why.DAMAGED, "longer than it was sent")
-                            f.write(block)
-                            tick(len(block))
-                    if f.tell() < size:
-                        raise http.client.IncompleteRead(b"", size - f.tell())
+        def part(at: int):
+            r = self._open("GET", key, {}, b"", {"range": f"bytes={at}-", "if-match": etag[0]} if at else {})
+            etag[:] = [r.headers.get("ETag", "")]
+            return r
 
-                self._tried(go_on, cancel)
-                f.flush()
-                os.fsync(f.fileno())
-        except BaseException:
-            to.unlink(missing_ok=True)
-            raise
+        fetch(part, Path(to), size, tick, cancel)
 
 
 def _code(e: urllib.error.HTTPError) -> str:

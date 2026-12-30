@@ -1,0 +1,350 @@
+"""A person's own Google Drive as the online vault's storage: the requests `s3.Bucket` makes of a bucket, made of
+Drive. The person signs in with Google and allows only `SCOPE`: files Underprint made itself, never another.
+
+An object is a file that carries its key in `appProperties`, so a person may rename or move it and lose nothing.
+Drive takes two files of one name and has no "only if there is none". So of files with one key the first made is
+the object, for every computer, and one that finds it was not the first takes its own away.
+Plain Python, no Qt: it runs in the engine's process.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import http.client
+import http.server
+import json
+import os
+import re
+import secrets
+import urllib.error
+import urllib.request
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
+
+from underprint.progress import CancelToken, check
+
+from . import update
+from .s3 import LOOPBACK, SMALL, TIMEOUT_S, BucketError, NoRedirect, Object, Why, fetch, refusal, tried
+
+SCOPE = "https://www.googleapis.com/auth/drive.file"
+AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+API, TOKEN_URL = "https://www.googleapis.com", "https://oauth2.googleapis.com/token"
+FILES, UPLOAD = "/drive/v3/files", "/upload/drive/v3/files"
+PART = 16 << 20  # bytes per part of a large file: a multiple of 256 KiB, as Google asks
+ABOUT = "id,size,createdTime,appProperties"
+
+
+def _refusal(e: urllib.error.HTTPError) -> BucketError:
+    """What Google's error means: it answers 403 to a full Drive and to too many requests as well."""
+    try:
+        reason = str(json.loads(e.read(1 << 16))["error"]["errors"][0]["reason"])
+    except (OSError, ValueError, KeyError, IndexError, TypeError, http.client.HTTPException):
+        return refusal(e)
+    if reason == "storageQuotaExceeded":
+        return BucketError(Why.FULL, reason)
+    if reason in ("rateLimitExceeded", "userRateLimitExceeded"):
+        return BucketError(Why.SERVER, reason, again=True)
+    return refusal(e)
+
+
+@dataclass(frozen=True)
+class Account:
+    """A person's Google sign-in, as this computer keeps it: what `vault.Connection` is to a bucket."""
+
+    client_id: str
+    refresh_token: str = field(repr=False)
+
+    def open(self) -> Drive:
+        return Drive(self.client_id, self.refresh_token, API, TOKEN_URL)
+
+    def to_raw(self) -> dict[str, str]:
+        return dict(kind="google", client_id=self.client_id, refresh_token=self.refresh_token)
+
+    @staticmethod
+    def from_raw(d: dict) -> Account:
+        return Account(str(d["client_id"]), str(d["refresh_token"]))
+
+
+def _open(method: str, url: str, body: bytes = b"", **headers: str):
+    roots = urllib.request.HTTPSHandler(context=update.tls())  # a packaged Mac app finds none by itself
+    head = {k.replace("_", "-"): v for k, v in headers.items()} | {"User-Agent": "underprint"}
+    req = urllib.request.Request(url, body or None, head, method=method)
+    return urllib.request.build_opener(NoRedirect, roots).open(req, timeout=TIMEOUT_S)
+
+
+def _token(url: str, **form: str) -> dict:
+    """Google's answer to a request for access."""
+
+    def once():
+        with _open("POST", url, urlencode(form).encode()) as r:
+            return json.loads(r.read(SMALL))
+
+    def refused(e: urllib.error.HTTPError) -> BucketError:  # 400 "invalid_grant": withdrawn, or too old
+        return BucketError(Why.DENIED, "Google did not take the sign-in") if e.code == 400 else refusal(e)
+
+    return tried(once, read=refused)
+
+
+# ---------- Sign in with Google ----------
+
+DONE = "You are signed in. Go back to Underprint; you can close this page."
+NOT_DONE = "Underprint was not allowed in. Go back to Underprint to try again."
+
+
+def sign_in(client_id: str, show: Callable[[str], object], cancel: CancelToken | None = None) -> Account:
+    """Have the person sign in on Google's own page, which `show` opens in their browser, and wait for its
+    answer, which comes to this computer alone (RFC 8252). Their password is never Underprint's to see."""
+    state, verifier = secrets.token_urlsafe(24), secrets.token_urlsafe(48)
+    answer: dict[str, str] = {}
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        timeout = 5
+
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            q = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
+            ours = secrets.compare_digest(q.get("state", "").encode(), state.encode())
+            if ours:
+                answer.update(q)
+            body = (DONE if "code" in q else NOT_DONE).encode() if ours else b""
+            self.send_response(200 if ours else 404)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    with http.server.HTTPServer((LOOPBACK, 0), Handler) as here:
+        here.timeout = 0.2
+        back = f"http://{LOOPBACK}:{here.server_port}"
+        proof = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+        ask = dict(client_id=client_id, redirect_uri=back, response_type="code", scope=SCOPE, state=state)
+        ask |= dict(code_challenge=proof, code_challenge_method="S256", access_type="offline")
+        show(f"{AUTH_URL}?{urlencode(ask)}")
+        while not answer:
+            check(cancel)
+            here.handle_request()
+    if "code" not in answer:
+        raise BucketError(Why.DENIED, answer.get("error", ""))
+    form = dict(client_id=client_id, code=answer["code"], code_verifier=verifier, redirect_uri=back)
+    got = _token(TOKEN_URL, grant_type="authorization_code", **form)
+    if SCOPE not in got.get("scope", "").split() or not got.get("refresh_token"):
+        raise BucketError(Why.DENIED, "Underprint may not keep files there")
+    return Account(client_id, got["refresh_token"])
+
+
+@dataclass
+class Drive:
+    client_id: str
+    refresh_token: str = field(repr=False)
+    api: str = API
+    token_url: str = TOKEN_URL
+    _token: str = field(default="", init=False, repr=False)
+
+    # ---------- one request ----------
+
+    def _access(self) -> str:
+        if not self._token:
+            form = dict(client_id=self.client_id, refresh_token=self.refresh_token)
+            self._token = _token(self.token_url, grant_type="refresh_token", **form)["access_token"]
+        return self._token
+
+    def _allowed(self, method: str, url: str, body: bytes = b"", **headers: str):
+        """The answer to a request made with the person's access, renewed when it ran out (after an hour)."""
+        for last in (False, True):
+            try:
+                return _open(method, url, body, Authorization=f"Bearer {self._access()}", **headers)
+            except urllib.error.HTTPError as e:
+                if e.code != 401 or last:
+                    raise
+                e.close()
+                self._token = ""
+        raise AssertionError("the last try answers or raises")
+
+    def _url(self, path: str, query: dict[str, str]) -> str:
+        return f"{self.api}{path}?{urlencode(query, quote_via=quote)}"
+
+    def _ask(self, method: str, path: str, query: dict[str, str], body: bytes = b"", **headers: str) -> bytes:
+        def once():
+            with self._allowed(method, self._url(path, query), body, **headers) as r:
+                return r.read(SMALL + 1)
+
+        data = tried(once, read=_refusal)
+        if len(data) > SMALL:
+            raise BucketError(Why.DAMAGED, "larger than anything Underprint keeps there")
+        return data
+
+    # ---------- files ----------
+
+    def _files(self, key: str | None = None) -> list[dict]:
+        """Every file of Underprint's, or those that carry `key`, the first made first."""
+        q = "trashed = false"
+        if key is not None:
+            q += f" and appProperties has {{ key='underprint' and value='{key}' }}"
+        ask, out = {"q": q, "fields": f"nextPageToken,files({ABOUT})", "pageSize": "1000"}, []
+        while True:
+            d = json.loads(self._ask("GET", FILES, ask))
+            out += [f for f in d["files"] if "underprint" in f.get("appProperties", {})]
+            if not d.get("nextPageToken"):
+                return sorted(out, key=lambda f: (f["createdTime"], f["id"]))
+            ask["pageToken"] = d["nextPageToken"]
+
+    def _file(self, key: str) -> dict:
+        found = self._files(key)
+        if not found:
+            raise BucketError(Why.NOT_FOUND, key)
+        return found[0]
+
+    def holds_something(self) -> bool:
+        return bool(self._files())
+
+    def list(self, prefix: str) -> list[Object]:
+        first: dict[str, Object] = {}
+        for f in self._files():
+            key = f["appProperties"]["underprint"]
+            if key.startswith(prefix):
+                first.setdefault(key, Object(key, int(f["size"]), f["id"]))
+        return [*first.values()]
+
+    def head(self, key: str) -> Object | None:
+        return next((Object(key, int(f["size"]), f["id"]) for f in self._files(key)), None)
+
+    def get(self, key: str) -> bytes:
+        return self._read(self._file(key)["id"])
+
+    def _read(self, id_: str) -> bytes:
+        return self._ask("GET", f"{FILES}/{id_}", {"alt": "media"})
+
+    def begins(self, key: str, n: int) -> bytes:
+        """The first `n` bytes of an object of any size."""
+        id_ = self._file(key)["id"]
+        return self._ask("GET", f"{FILES}/{id_}", {"alt": "media"}, Range=f"bytes=0-{n - 1}")[:n]
+
+    def put(self, key: str, data: bytes, only_new: bool = False) -> None:
+        """Write an object. `only_new`: never over one that is there; `Why.CHANGED` then."""
+        before = self._files(key)
+        if only_new and before:
+            raise BucketError(Why.CHANGED, key)
+        made = self._make(key, data)
+        if only_new and (first := self._file(key)["id"]) != made:
+            self._drop(made)
+            if self._read(first) != data:  # else it is this one's own, made by a try whose answer was lost
+                raise BucketError(Why.CHANGED, key)
+        for f in before:
+            self._drop(f["id"])
+
+    def _make(self, key: str, data: bytes) -> str:
+        """A new file; its id."""
+        edge = f"underprint{os.urandom(12).hex()}"
+        about = json.dumps({"name": key, "appProperties": {"underprint": key}})
+        body = (
+            f"--{edge}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{about}\r\n"
+            f"--{edge}\r\nContent-Type: application/octet-stream\r\n\r\n"
+        ).encode() + data + f"\r\n--{edge}--".encode()  # fmt: skip
+        kind = f"multipart/related; boundary={edge}"
+        said = self._ask("POST", UPLOAD, {"uploadType": "multipart", "fields": "id"}, body, Content_Type=kind)
+        return json.loads(said)["id"]
+
+    def _drop(self, id_: str) -> None:
+        self._ask("DELETE", f"{FILES}/{id_}", {})
+
+    def delete(self, key: str) -> None:
+        for f in self._files(key):
+            self._drop(f["id"])
+
+    # ---------- large files ----------
+
+    def upload(
+        self,
+        key: str,
+        data: bytes,
+        tick: Callable[[int], None] = lambda n: None,
+        cancel: CancelToken | None = None,
+    ) -> None:
+        """Send bytes in parts; the object appears whole or not at all. `tick` hears the bytes sent."""
+        if len(data) <= PART:
+            self.put(key, data)
+            tick(len(data))
+            return
+        before, to = self._files(key), self._begin(key, len(data))
+        try:
+            at = 0
+            while at < len(data):
+                check(cancel)
+                now = self._send(to, data, at, cancel)
+                tick(now - at)
+                at = now
+        except BaseException:
+            self._give_up(to)
+            raise
+        for f in before:
+            self._drop(f["id"])
+
+    def _begin(self, key: str, size: int) -> str:
+        """Where Google takes the parts of a new file."""
+        about = json.dumps({"name": key, "appProperties": {"underprint": key}}).encode()
+
+        def once():
+            kind = {"Content_Type": "application/json; charset=UTF-8", "X_Upload_Content_Length": str(size)}
+            url = self._url(UPLOAD, {"uploadType": "resumable", "fields": "id"})
+            with self._allowed("POST", url, about, **kind) as r:
+                return r.headers.get("Location") or ""
+
+        to = tried(once, read=_refusal)
+        if not to.startswith(f"{self.api}/"):
+            raise BucketError(Why.SERVER, "it did not start the upload")
+        return to
+
+    def _send(self, to: str, data: bytes, at: int, cancel: CancelToken | None) -> int:
+        """Send the part that begins at `at`; how many bytes Google then has."""
+        size, again = len(data), False
+
+        def ask(about: str, body: bytes = b"") -> int:
+            try:
+                with self._allowed("PUT", to, body, Content_Range=about):
+                    return size  # the last part: the file is there
+            except urllib.error.HTTPError as e:
+                if e.code != 308:  # "go on"
+                    raise
+                with e:
+                    have = re.fullmatch(r"bytes=0-(\d+)", e.headers.get("Range") or "")
+                    return int(have[1]) + 1 if have else 0
+
+        def once() -> int:
+            nonlocal again
+            if again and (have := ask(f"bytes */{size}")) > at:  # it arrived; only the answer was lost
+                return have
+            again = True
+            part = data[at : at + PART]
+            return ask(f"bytes {at}-{at + len(part) - 1}/{size}", part)
+
+        return tried(once, cancel, _refusal)
+
+    def _give_up(self, to: str) -> None:
+        """Google drops an upload that ended by itself after a week; this only spares it the wait."""
+        try:
+            with self._allowed("DELETE", to):
+                pass
+        except (OSError, http.client.HTTPException, BucketError):
+            return
+
+    def download(
+        self,
+        key: str,
+        to: Path,
+        size: int,
+        tick: Callable[[int], None] = lambda n: None,
+        cancel: CancelToken | None = None,
+    ) -> None:
+        """Fetch an object of `size` bytes to the file `to`: `s3.fetch`. A file is never written over, so
+        its id says it is the same one throughout."""
+        url = self._url(f"{FILES}/{self._file(key)['id']}", {"alt": "media"})
+
+        def part(at: int):
+            return self._allowed("GET", url, **({"Range": f"bytes={at}-"} if at else {}))
+
+        fetch(part, Path(to), size, tick, cancel, _refusal)

@@ -1,8 +1,9 @@
-"""The online vault: a person's jobs in their own storage bucket (underprint_app/s3.py), encrypted on this
-computer before they leave it, so any computer they sign in on lists every job and can trace a file
-against all of them. The copies are never sent, and a trace never needs them.
+"""The online vault: a person's jobs in their own storage bucket (underprint_app/s3.py) or their own Google
+Drive (underprint_app/drive.py), encrypted on this computer before they leave it, so any computer they sign in
+on lists every job and can trace a file against all of them. The copies are never sent, and a trace never
+needs them.
 
-What is in the bucket:
+What is in the bucket, or the Drive:
 
     vault.json                 the vault's id, and its key locked twice: by the passphrase and by the
                                recovery key (scrypt, then AES-256-GCM)
@@ -51,6 +52,7 @@ from underprint.embed import Manifest, sha256
 from underprint.errors import EngineError, EvidenceDamaged
 from underprint.progress import CancelToken, Progress, Reporter, check
 
+from . import drive
 from .s3 import Bucket, BucketError, Object
 from .s3 import Why as Fault
 from .search import DiskMemo
@@ -102,11 +104,19 @@ class Connection:
         return Connection(*(str(d[k]) for k in ("endpoint", "bucket", "key_id", "secret")))
 
 
+Storage = Connection | drive.Account  # where a vault is kept: a bucket, or the person's own Google Drive
+Store = Bucket | drive.Drive  # that storage, opened
+
+
+def _storage(d: dict) -> Storage:
+    return drive.Account.from_raw(d) if d.get("kind") == "google" else Connection.from_raw(d)
+
+
 @dataclass(frozen=True)
 class Access:
     """A vault opened: what this computer keeps, in the system's own credential store, while signed in."""
 
-    connection: Connection
+    connection: Storage
     vault_id: str
     key: bytes = field(repr=False)
 
@@ -116,7 +126,7 @@ class Access:
     @staticmethod
     def loads(text: str) -> Access:
         d = json.loads(text)
-        return Access(Connection.from_raw(d["connection"]), str(d["vault"]), bytes.fromhex(d["key"]))
+        return Access(_storage(d["connection"]), str(d["vault"]), bytes.fromhex(d["key"]))
 
 
 # ---------- locks: the passphrase, the recovery key, the sign-in code ----------
@@ -176,7 +186,7 @@ def _typed(secret: str) -> str:
     return key if re.fullmatch(r"[A-Z2-7]{32}", key) else secret
 
 
-def create(conn: Connection, passphrase: str) -> tuple[Access, str]:
+def create(conn: Storage, passphrase: str) -> tuple[Access, str]:
     """Make a vault in an empty bucket; the access to it, and its recovery key, which is kept nowhere."""
     if len(passphrase.strip()) < SHORTEST:
         raise VaultError(Why.WEAK)
@@ -203,7 +213,7 @@ def create(conn: Connection, passphrase: str) -> tuple[Access, str]:
     return Access(conn, vault_id, key), "-".join(re.findall("....", recovery))
 
 
-def sign_in(conn: Connection, secret: str) -> Access:
+def sign_in(conn: Storage, secret: str) -> Access:
     """Open the bucket's vault with its passphrase, or its recovery key."""
     bucket = conn.open()
     try:
@@ -780,7 +790,7 @@ def _file_name(job: str) -> str:
 
 
 def _bring(
-    bucket: Bucket,
+    bucket: Store,
     name: str,
     about: dict,
     to: Path,
