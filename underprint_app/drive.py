@@ -1,7 +1,7 @@
 """A person's own Google Drive as the online vault's storage: the requests `s3.Bucket` makes of a bucket, made of
 Drive. The person signs in with Google and allows only `SCOPE`: files Underprint made itself, never another.
 
-An object is a file that carries its key in `appProperties`, so a person may rename or move it and lose nothing.
+The files lie in one folder. An object is a file that carries its key in `appProperties`, so a person may rename or move it and lose nothing.
 Drive takes two files of one name and has no "only if there is none". So of files with one key the first made is
 the object, for every computer, and one that finds it was not the first takes its own away.
 Plain Python, no Qt: it runs in the engine's process.
@@ -22,6 +22,7 @@ import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
 from underprint.progress import CancelToken, check
@@ -35,6 +36,33 @@ API, TOKEN_URL = "https://www.googleapis.com", "https://oauth2.googleapis.com/to
 FILES, UPLOAD = "/drive/v3/files", "/upload/drive/v3/files"
 PART = 16 << 20  # bytes per part of a large file: a multiple of 256 KiB, as Google asks
 ABOUT = "id,size,createdTime,appProperties"
+FOLDER = "application/vnd.google-apps.folder"
+FOLDER_NAME = "Underprint (your jobs, encrypted: keep this folder)"
+CLIENT_ENV = "UNDERPRINT_GOOGLE_CLIENT"
+
+
+class Client(NamedTuple):
+    """Underprint, as Google knows it. Its secret is none (developers.google.com/identity/protocols/oauth2:
+    an installed app's "is obviously not treated as a secret"), but Google signs nobody in without it, though
+    its documents call it optional. What protects a sign-in is its proof (S256) and its way back."""
+
+    id: str
+    secret: str = ""
+
+    def form(self) -> dict[str, str]:
+        return dict(client_id=self.id, client_secret=self.secret)
+
+
+def client() -> Client | None:
+    """Underprint's own client, "ID secret" in `CLIENT_ENV`; None in a build Google does not know, which then
+    does not offer to sign in with Google."""
+    said = os.environ.get(CLIENT_ENV, "").split()
+    return Client(*said) if len(said) == 2 else None
+
+
+def _denied(e: BucketError) -> BucketError:
+    """What a bucket calls a wrong key is, at Google, a sign-in to make again."""
+    return BucketError(Why.NOT_ALLOWED, str(e)) if e.why is Why.DENIED else e
 
 
 def _refusal(e: urllib.error.HTTPError) -> BucketError:
@@ -42,30 +70,30 @@ def _refusal(e: urllib.error.HTTPError) -> BucketError:
     try:
         reason = str(json.loads(e.read(1 << 16))["error"]["errors"][0]["reason"])
     except (OSError, ValueError, KeyError, IndexError, TypeError, http.client.HTTPException):
-        return refusal(e)
+        return _denied(refusal(e))
     if reason == "storageQuotaExceeded":
         return BucketError(Why.FULL, reason)
     if reason in ("rateLimitExceeded", "userRateLimitExceeded"):
         return BucketError(Why.SERVER, reason, again=True)
-    return refusal(e)
+    return _denied(refusal(e))
 
 
 @dataclass(frozen=True)
 class Account:
     """A person's Google sign-in, as this computer keeps it: what `vault.Connection` is to a bucket."""
 
-    client_id: str
+    client: Client = field(repr=False)
     refresh_token: str = field(repr=False)
 
     def open(self) -> Drive:
-        return Drive(self.client_id, self.refresh_token, API, TOKEN_URL)
+        return Drive(self.client, self.refresh_token, API, TOKEN_URL)
 
     def to_raw(self) -> dict[str, str]:
-        return dict(kind="google", client_id=self.client_id, refresh_token=self.refresh_token)
+        return dict(kind="google", **self.client.form(), refresh_token=self.refresh_token)
 
     @staticmethod
     def from_raw(d: dict) -> Account:
-        return Account(str(d["client_id"]), str(d["refresh_token"]))
+        return Account(Client(str(d["client_id"]), str(d["client_secret"])), str(d["refresh_token"]))
 
 
 def _open(method: str, url: str, body: bytes = b"", **headers: str):
@@ -83,7 +111,7 @@ def _token(url: str, **form: str) -> dict:
             return json.loads(r.read(SMALL))
 
     def refused(e: urllib.error.HTTPError) -> BucketError:  # 400 "invalid_grant": withdrawn, or too old
-        return BucketError(Why.DENIED, "Google did not take the sign-in") if e.code == 400 else refusal(e)
+        return BucketError(Why.NOT_ALLOWED, "invalid_grant") if e.code == 400 else _denied(refusal(e))
 
     return tried(once, read=refused)
 
@@ -94,7 +122,7 @@ DONE = "You are signed in. Go back to Underprint; you can close this page."
 NOT_DONE = "Underprint was not allowed in. Go back to Underprint to try again."
 
 
-def sign_in(client_id: str, show: Callable[[str], object], cancel: CancelToken | None = None) -> Account:
+def sign_in(client: Client, show: Callable[[str], object], cancel: CancelToken | None = None) -> Account:
     """Have the person sign in on Google's own page, which `show` opens in their browser, and wait for its
     answer, which comes to this computer alone (RFC 8252). Their password is never Underprint's to see."""
     state, verifier = secrets.token_urlsafe(24), secrets.token_urlsafe(48)
@@ -122,35 +150,36 @@ def sign_in(client_id: str, show: Callable[[str], object], cancel: CancelToken |
         here.timeout = 0.2
         back = f"http://{LOOPBACK}:{here.server_port}"
         proof = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
-        ask = dict(client_id=client_id, redirect_uri=back, response_type="code", scope=SCOPE, state=state)
+        ask = dict(client_id=client.id, redirect_uri=back, response_type="code", scope=SCOPE, state=state)
         ask |= dict(code_challenge=proof, code_challenge_method="S256", access_type="offline")
         show(f"{AUTH_URL}?{urlencode(ask)}")
         while not answer:
             check(cancel)
             here.handle_request()
     if "code" not in answer:
-        raise BucketError(Why.DENIED, answer.get("error", ""))
-    form = dict(client_id=client_id, code=answer["code"], code_verifier=verifier, redirect_uri=back)
+        raise BucketError(Why.NOT_ALLOWED, answer.get("error", ""))
+    form = client.form() | dict(code=answer["code"], code_verifier=verifier, redirect_uri=back)
     got = _token(TOKEN_URL, grant_type="authorization_code", **form)
     if SCOPE not in got.get("scope", "").split() or not got.get("refresh_token"):
-        raise BucketError(Why.DENIED, "Underprint may not keep files there")
-    return Account(client_id, got["refresh_token"])
+        raise BucketError(Why.NOT_ALLOWED, "Underprint may not keep files there")
+    return Account(client, got["refresh_token"])
 
 
 @dataclass
 class Drive:
-    client_id: str
+    client: Client = field(repr=False)
     refresh_token: str = field(repr=False)
     api: str = API
     token_url: str = TOKEN_URL
     _token: str = field(default="", init=False, repr=False)
+    _folder: str = field(default="", init=False)
 
     # ---------- one request ----------
 
     def _access(self) -> str:
         if not self._token:
-            form = dict(client_id=self.client_id, refresh_token=self.refresh_token)
-            self._token = _token(self.token_url, grant_type="refresh_token", **form)["access_token"]
+            ask = self.client.form() | dict(grant_type="refresh_token", refresh_token=self.refresh_token)
+            self._token = _token(self.token_url, **ask)["access_token"]
         return self._token
 
     def _allowed(self, method: str, url: str, body: bytes = b"", **headers: str):
@@ -182,13 +211,17 @@ class Drive:
 
     def _files(self, key: str | None = None) -> list[dict]:
         """Every file of Underprint's, or those that carry `key`, the first made first."""
+        return [f for f in self._found("underprint", key) if "underprint" in f.get("appProperties", {})]
+
+    def _found(self, name: str, value: str | None) -> list[dict]:
+        """Every file whose property `name` is `value` (None: every file), the first made first."""
         q = "trashed = false"
-        if key is not None:
-            q += f" and appProperties has {{ key='underprint' and value='{key}' }}"
+        if value is not None:
+            q += f" and appProperties has {{ key='{name}' and value='{value}' }}"
         ask, out = {"q": q, "fields": f"nextPageToken,files({ABOUT})", "pageSize": "1000"}, []
         while True:
             d = json.loads(self._ask("GET", FILES, ask))
-            out += [f for f in d["files"] if "underprint" in f.get("appProperties", {})]
+            out += d["files"]
             if not d.get("nextPageToken"):
                 return sorted(out, key=lambda f: (f["createdTime"], f["id"]))
             ask["pageToken"] = d["nextPageToken"]
@@ -237,14 +270,32 @@ class Drive:
         for f in before:
             self._drop(f["id"])
 
+    def _about(self, key: str) -> bytes:
+        """What a new file is told to be: its name, its key, and the folder it lies in. Two computers may each
+        make the folder: nothing is looked for by it, so either will do."""
+        if not self._folder:
+            mark = ("underprint-folder", "1")
+            if found := self._found(*mark):
+                self._folder = found[0]["id"]
+            else:
+                about = {"name": FOLDER_NAME, "mimeType": FOLDER, "appProperties": dict([mark])}
+                kind = "application/json; charset=UTF-8"
+                said = self._ask(
+                    "POST", FILES, {"fields": "id"}, json.dumps(about).encode(), Content_Type=kind
+                )
+                self._folder = json.loads(said)["id"]
+        return json.dumps(
+            {"name": key, "appProperties": {"underprint": key}, "parents": [self._folder]}
+        ).encode()
+
     def _make(self, key: str, data: bytes) -> str:
         """A new file; its id."""
         edge = f"underprint{os.urandom(12).hex()}"
-        about = json.dumps({"name": key, "appProperties": {"underprint": key}})
         body = (
-            f"--{edge}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{about}\r\n"
-            f"--{edge}\r\nContent-Type: application/octet-stream\r\n\r\n"
-        ).encode() + data + f"\r\n--{edge}--".encode()  # fmt: skip
+            f"--{edge}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n".encode() + self._about(key)
+            + f"\r\n--{edge}\r\nContent-Type: application/octet-stream\r\n\r\n".encode() + data
+            + f"\r\n--{edge}--".encode()
+        )  # fmt: skip
         kind = f"multipart/related; boundary={edge}"
         said = self._ask("POST", UPLOAD, {"uploadType": "multipart", "fields": "id"}, body, Content_Type=kind)
         return json.loads(said)["id"]
@@ -286,7 +337,7 @@ class Drive:
 
     def _begin(self, key: str, size: int) -> str:
         """Where Google takes the parts of a new file."""
-        about = json.dumps({"name": key, "appProperties": {"underprint": key}}).encode()
+        about = self._about(key)
 
         def once():
             kind = {"Content_Type": "application/json; charset=UTF-8", "X_Upload_Content_Length": str(size)}

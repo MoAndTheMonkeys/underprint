@@ -12,9 +12,11 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+from underprint_app.drive import Client
+
 
 class FakeDrive:
-    CLIENT, REFRESH = "test-client", "test-refresh-token"
+    CLIENT, REFRESH = Client("test-client", "test-client-secret"), "test-refresh-token"
 
     def __init__(self, page: int = 1000):
         self.files: dict[str, dict] = {}  # id: name, appProperties, createdTime, data
@@ -102,6 +104,14 @@ class FakeDrive:
         return about | {"id": id_, "size": str(len(f["data"]))}  # Google writes a size as text
 
     def _token(self, h, form):
+        if (
+            "client_secret" not in form
+        ):  # its documents call it optional; Google itself does not (30 Dec 2026)
+            return h._answer(
+                400, {"error": "invalid_request", "error_description": "client_secret is missing."}
+            )
+        if (form.get("client_id"), form["client_secret"]) != self.CLIENT:
+            return h._answer(401, {"error": "invalid_client"})
         if form.get("grant_type") == "authorization_code":
             proof = base64.urlsafe_b64encode(hashlib.sha256(form["code_verifier"].encode()).digest())
             asked = self.asked
@@ -111,7 +121,7 @@ class FakeDrive:
             self.tokens.append("access-first")
             said = dict(access_token="access-first", expires_in=3599, token_type="Bearer")
             return h._answer(200, said | dict(refresh_token=self.REFRESH, scope=self.grants))
-        if form.get("refresh_token") != self.REFRESH or form.get("client_id") != self.CLIENT:
+        if form.get("refresh_token") != self.REFRESH:
             return h._answer(400, {"error": "invalid_grant"})
         self.tokens.append(f"access-{len(self.tokens) + 1}")
         h._answer(200, {"access_token": self.tokens[-1], "expires_in": 3599, "token_type": "Bearer"})
@@ -132,6 +142,8 @@ class FakeDrive:
             return h._answer(499)
         if path == "/drive/v3/files" and h.command == "GET":
             return self._list(h, q)
+        if path == "/drive/v3/files" and h.command == "POST":  # a file with no content: a folder
+            return h._answer(200, self._shown(self._made(json.loads(body), b"")))
         id_ = path.rpartition("/")[2]
         if id_ not in self.files:
             return h._error(404, "notFound")
@@ -161,8 +173,8 @@ class FakeDrive:
 
     def _list(self, h, q):
         assert "trashed = false" in q["q"], "a file in the bin is gone for its owner"
-        m = re.search(r"appProperties has \{ key='underprint' and value='([^']+)' \}", q["q"])
-        ids = [i for i, f in self.files.items() if not m or f["appProperties"]["underprint"] == m[1]]
+        m = re.search(r"appProperties has \{ key='([\w-]+)' and value='([^']+)' \}", q["q"])
+        ids = [i for i, f in self.files.items() if not m or f["appProperties"].get(m[1]) == m[2]]
         start = int(q.get("pageToken", 0))
         more = {"nextPageToken": str(start + self.page)} if start + self.page < len(ids) else {}
         h._answer(200, {"files": [self._shown(i) for i in ids[start : start + self.page]]} | more)

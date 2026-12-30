@@ -40,6 +40,12 @@ uv run python -m underprint.cli embed ...   # the command line, see docs/DETAILS
 
 The engine surface the desktop app may call is the "Engine contract" in `docs/APP-PLAN.md`; `tests/test_engine_api.py` holds it to that.
 
+## Sign in with Google
+
+Not in a released Underprint yet. The window offers **Google Drive** only to an app Google knows: set `UNDERPRINT_GOOGLE_CLIENT` to `<client ID> <client secret>` of a client of your own. In the Google Cloud console make a project, enable the Google Drive API, set up the consent screen (External, with yourself as a test user) and create an OAuth client of type **Desktop app**. The one scope asked for is `drive.file`: files Underprint made itself. While Google calls the project "Testing", a sign-in lasts seven days.
+
+Google's documents call the secret optional, but a sign-in without it is refused ("client_secret is missing", 30 December 2026). A desktop app's secret [is not treated as one](https://developers.google.com/identity/protocols/oauth2#installed); keep yours out of git all the same. `tests/app/fake_drive.py` stands in for Google in the tests.
+
 ## Build
 
 - **Sharing your build:** you may, under the licence, with the source of your changes. A Windows build has Intel IPP inside, through OpenCV: `ADDITIONAL-PERMISSION.md` allows that, and Intel's terms (`packaging/licenses/intel-ipp.txt`) stay in the app, where the build puts them.

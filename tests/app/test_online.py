@@ -2,17 +2,21 @@
 copies removed only when a trace no longer needs anything of them."""
 
 import hashlib
+import threading
 from dataclasses import replace
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
+from conftest import InlineEngine
 from fake_bucket import FakeBucket
+from fake_drive import FakeDrive
 from PySide6.QtCore import QFile, QSize, Qt
 from stand_in import save_evidence
 
 from underprint.checks import checks_log
 from underprint.embed import Manifest, Recipient
-from underprint_app import credentials, engine, online, vault
+from underprint_app import credentials, drive, engine, online, s3, vault
 from underprint_app.jobs_page import recent_checks
 from underprint_app.model import Phase
 from underprint_app.search import Job
@@ -124,6 +128,116 @@ def test_the_whole_way_from_a_first_computer_to_a_second(
     assert e.manifest in {j.manifest for j in mac.trace.jobs()}, "a trace searches it"
     assert mac.jobs.model.data(mac.jobs.model.index(0, 8)) == "online" and mac.trace.fetch is not None
     dlg.accept()
+
+
+# ---------- Sign in with Google ----------
+
+
+@pytest.fixture
+def google(monkeypatch):
+    """A person's Google account: its Drive, and their browser, which allows Underprint."""
+    d = FakeDrive()
+    monkeypatch.setenv(drive.CLIENT_ENV, " ".join(d.CLIENT))
+    monkeypatch.setattr(drive, "API", d.address)
+    monkeypatch.setattr(drive, "TOKEN_URL", f"{d.address}/token")
+    monkeypatch.setattr(vault, "SCRYPT_N", 1 << 10)
+    monkeypatch.setattr(s3, "PAUSES_S", ())
+    monkeypatch.setattr(online, "EngineProcess", InlineEngine)  # it sees the stand-in too
+    d.opened = []
+    monkeypatch.setattr(online, "browse", lambda url: (d.opened.append(url), d.browser(url)))
+    yield d
+    d.close()
+
+
+def with_google(dlg, said: str = PASS):
+    assert dlg.which.currentText() == "Google Drive", "the way that needs nothing set up comes first"
+    dlg.passphrase.setText(said)
+    dlg.again.setText(said)
+    dlg.start()
+
+
+def test_with_a_google_account_a_job_goes_from_one_computer_to_another(
+    window, make_store, tmp_path, google, kept, qtbot
+):
+    pc = window(make_store("pc"))
+    pc._job_made(make_job(tmp_path / "pc"))
+    dlg = pc.open_online()
+    assert dlg.passphrase.isVisible() and not dlg.address.isVisible()
+    with_google(dlg)
+    qtbot.waitUntil(lambda: dlg.pages.currentIndex() == 1, timeout=30_000)
+    dlg.kept.setChecked(True)
+    dlg.done_btn.click()
+    idle(qtbot, pc)
+    assert "Google Drive" in dlg.where.text() and not dlg.code_btn.isVisible(), "there is no code to carry"
+    assert PASS not in repr(kept) and len(google.opened) == 1
+    dlg.accept()
+
+    mac = window(make_store("mac"))
+    dlg = mac.open_online()
+    with_google(dlg, "not the passphrase")
+    qtbot.waitUntil(lambda: "does not open it" in dlg.msg.text.text(), timeout=30_000)
+    with_google(dlg)
+    qtbot.waitUntil(lambda: bool(mac.library.entries), timeout=30_000)
+    (e,) = mac.library.entries
+    assert e.job == "Film" and e.recipients == ("Name One",)
+    assert len(google.opened) == 2, "a mistyped passphrase does not send them to Google again"
+    dlg.accept()
+
+
+def test_a_short_passphrase_is_said_before_google_is_asked(window, make_store, google, kept):
+    dlg = window(make_store("pc")).open_online()
+    with_google(dlg, "short")
+    assert "at least" in dlg.msg.text.text() and not google.opened and not dlg.driver.busy
+
+
+def test_a_person_who_says_no_to_google_hears_what_to_do(
+    window, make_store, google, kept, qtbot, monkeypatch
+):
+    dlg = window(make_store("pc")).open_online()
+    monkeypatch.setattr(
+        online, "browse", lambda url: google.browser(url, error="access_denied", state=state(url))
+    )
+    with_google(dlg)
+    qtbot.waitUntil(lambda: "Google did not let" in dlg.msg.text.text(), timeout=30_000)
+    assert "bucket" not in dlg.msg.text.text() and dlg.go.isEnabled()
+
+
+def test_while_google_is_asked_the_page_can_be_opened_again_and_the_wait_ended(
+    window, make_store, google, kept, qtbot, monkeypatch
+):
+    w = window(make_store("pc"))
+    dlg = w.open_online()
+    monkeypatch.setattr(online, "browse", google.opened.append)  # they close the page
+    with_google(dlg)
+    qtbot.waitUntil(lambda: bool(google.opened), timeout=30_000)
+    assert not dlg.passphrase.isEnabled() and "browser" in dlg.msg.text.text()
+    dlg.msg.action.click()
+    assert google.opened == [google.opened[0]] * 2
+    dlg.reject()
+    assert not dlg.driver.busy and not w.online.signed_in
+    done = [t for t in threading.enumerate() if t.name.endswith("(run_google_sign_in)")]
+    qtbot.waitUntil(lambda: not any(t.is_alive() for t in done), timeout=5_000)
+
+
+def test_only_googles_own_page_is_opened(monkeypatch):
+    opened = []
+    monkeypatch.setattr(
+        "underprint_app.online.QDesktopServices.openUrl", lambda u: opened.append(u.toString())
+    )
+    online.browse(f"{drive.AUTH_URL}?a=1")
+    for url in ("https://example.com/", f"{drive.AUTH_URL}.example.com/", "file:///c:/x.exe"):
+        online.browse(url)
+    assert opened == [f"{drive.AUTH_URL}?a=1"]
+
+
+def test_a_build_google_does_not_know_does_not_offer_it(window, make_store, kept, monkeypatch):
+    monkeypatch.delenv(drive.CLIENT_ENV, raising=False)
+    dlg = window(make_store("pc")).open_online()
+    assert [b.text() for b in dlg.which.buttons] == ["Cloudflare R2", "Sign-in code"]
+
+
+def state(url: str) -> str:
+    return parse_qs(urlsplit(url).query)["state"][0]
 
 
 def test_a_new_job_goes_online_by_itself(signed_in, tmp_path, fake, qtbot):

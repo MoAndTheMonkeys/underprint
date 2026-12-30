@@ -42,6 +42,7 @@ class Why(enum.Enum):
     SERVER = "server"  # the service failed, or answered with something else
     DAMAGED = "damaged"  # not the size it was sent at
     FULL = "full"  # the storage has no room left
+    NOT_ALLOWED = "not allowed"  # by Google: withdrawn, too old, or never given
 
 
 class BucketError(Exception):
@@ -61,6 +62,8 @@ class BucketError(Exception):
             Why.SERVER: "Your online storage answered with an error. Try again later.",
             Why.DAMAGED: "What your online storage holds is not what was saved, so it was not used.",
             Why.FULL: "Your online storage is full. Make room there; what is missing then goes online by itself.",
+            Why.NOT_ALLOWED: "Google did not let Underprint in. Sign in again with Online… on the Jobs page (sign "
+            "out there first, if you are signed in), and allow it on Google's page.",
         }[self.why]
 
 

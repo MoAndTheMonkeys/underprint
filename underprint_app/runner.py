@@ -29,10 +29,11 @@ from underprint.forensic import make
 from underprint.progress import Cancelled
 from underprint.reference import pid_alive
 
-from . import child, engine, vault
+from . import child, drive, engine, vault
 from .awake import keep_awake
 from .copies import find_copies
 from .model import (
+    Browse,
     CancelledEv,
     EngineEvent,
     Failed,
@@ -190,23 +191,29 @@ def run_sync(req: vault.SyncRequest, q, cancel) -> bool:
     return _online_run(q, lambda: vault.sync(req, _reporter(q), cancel))
 
 
+def run_google_sign_in(client: drive.Client, q, cancel) -> bool:
+    """The outcome: the person's `drive.Account`."""
+    return _online_run(q, lambda: drive.sign_in(client, lambda url: q.put(Browse(url)), cancel))
+
+
 def run_open_vault(req, q, cancel) -> bool:
-    """`req`: online.OpenRequest. The outcome: (Access, sign-in code, recovery key or ""). An empty bucket
-    gets a new vault; one that holds a vault is signed in to."""
+    """`req`: online.OpenRequest. The outcome: (Access, sign-in code, recovery key or ""). An empty storage
+    gets a new vault; one that holds a vault is signed in to. A Google account has no code: the next computer
+    signs in with Google too."""
 
     def work() -> tuple[vault.Access, str, str]:
         said = req.passphrase
         if req.code:
             conn = vault.read_code(req.code, said)
             return vault.sign_in(conn, said), "".join(req.code.split()), ""
-        conn, recovery = vault.Connection(*req.details), ""
+        conn, recovery = req.google or vault.Connection(*req.details), ""
         try:
             access = vault.sign_in(conn, said)
         except vault.VaultError as e:
             if e.why is not vault.Why.NO_VAULT:
                 raise
             access, recovery = vault.create(conn, said)
-        return access, vault.sign_in_code(conn, said), recovery
+        return access, "" if req.google else vault.sign_in_code(conn, said), recovery
 
     return _online_run(q, work)
 

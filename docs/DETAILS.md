@@ -77,8 +77,8 @@ To set it up once (a feature film's job takes some tens of megabytes; what Cloud
 
 1. In the Cloudflare dashboard open **R2** and create a new bucket for Underprint alone. Leave it private.
 2. In R2's **API tokens**, create one with **Object Read & Write** on that bucket alone. Copy the Access Key ID, the Secret Access Key and the address (`https://<account>.r2.cloudflarestorage.com`).
-3. In Underprint: **Jobs > Online…**, fill these in, choose a passphrase, and save the recovery key it shows you once.
-4. On every other computer: **Jobs > Online… > Another computer**, with the sign-in code from the first (**Copy Sign-in Code**) and your passphrase.
+3. In Underprint: **Jobs > Online… > Cloudflare R2**, fill these in, choose a passphrase, and save the recovery key it shows you once.
+4. On every other computer: **Jobs > Online… > Sign-in code**, with the code from the first (**Copy Sign-in Code**) and your passphrase.
 
 A job made by 0.15 or earlier has no evidence yet. Its film is measured once, by the first trace that finds it or with **Make Evidence** on the Jobs page; after that the film is not needed again. A small encrypted film copy that 0.15 put online may stay in your bucket, under `refs/`. Leave it there: it is harmless, and a job you took off this computer's list may still need it. Keep the evidence as private as the key: `SECURITY.md` says what someone with both could learn of the film.
 

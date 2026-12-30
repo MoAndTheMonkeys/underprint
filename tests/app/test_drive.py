@@ -70,6 +70,19 @@ def test_of_two_files_with_one_key_the_first_made_is_the_one_whatever_the_order_
     assert [(o.key, o.size) for o in store.list("")] == [("vault.json", 9)]
 
 
+def test_everything_is_in_one_folder_that_says_what_it_is(store, fake):
+    """A person sees these files in their Drive, among their own."""
+    store.put("vault.json", b"a")
+    drive.Drive(fake.CLIENT, fake.REFRESH, fake.address, f"{fake.address}/token").put("jobs/1", b"b")
+    (folder,) = [i for i, f in fake.files.items() if f.get("mimeType") == drive.FOLDER]
+    assert "Underprint" in fake.files[folder]["name"]
+    assert all(f["parents"] == [folder] for i, f in fake.files.items() if i != folder)
+    assert sorted(o.key for o in store.list("")) == ["jobs/1", "vault.json"], "the folder is no object"
+    store.delete("vault.json")
+    store.delete("jobs/1")
+    assert not store.holds_something(), "nor does an empty one hold anything"
+
+
 def test_a_put_over_a_file_leaves_one(store, fake):
     store.put("tracks/1", b"old")
     store.put("tracks/1", b"new")
@@ -99,7 +112,7 @@ def test_an_access_that_ran_out_is_renewed_and_one_withdrawn_is_told(store, fake
     fake.tokens.append("nor is this")
     with pytest.raises(s3.BucketError) as e:
         store.get("a")
-    assert e.value.why is s3.Why.DENIED
+    assert e.value.why is s3.Why.NOT_ALLOWED
 
 
 def test_a_full_drive_is_told_and_too_many_requests_are_tried_again(store, fake):
@@ -107,7 +120,7 @@ def test_a_full_drive_is_told_and_too_many_requests_are_tried_again(store, fake)
     with pytest.raises(s3.BucketError) as e:
         store.put("a", b"1")
     assert e.value.why is s3.Why.FULL and "full" in e.value.words
-    assert sum(m == "POST" and "/upload" in path for m, path in fake.log) == 1, "asking again gives no room"
+    assert sum(m == "POST" and "/files" in path for m, path in fake.log) == 1, "asking again gives no room"
     busy = [(403, "userRateLimitExceeded"), (429, "rateLimitExceeded")]
     fake.fail = lambda m, path, q: busy.pop() if m == "POST" and busy else None
     store.put("a", b"1")
@@ -126,6 +139,7 @@ def test_a_large_file_goes_up_in_parts_and_comes_down_whole(store, fake, tmp_pat
     monkeypatch.setattr(drive, "PART", PIECE)
     data, heard = bytes(range(256)) * 2500, []
     store.upload("evidence/a", data, tick=heard.append)
+    assert all("parents" in f for f in fake.files.values() if f["name"] == "evidence/a")
     assert fake.named("evidence/a") == [data] and sum(heard) == len(data) and len(heard) == 3
     store.download("evidence/a", tmp_path / "b", len(data))
     assert (tmp_path / "b").read_bytes() == data
@@ -155,11 +169,11 @@ def test_an_upload_that_is_stopped_or_refused_leaves_nothing(store, fake, monkey
     data, stop = b"z" * (PIECE * 2 + 5), threading.Event()
     with pytest.raises(Cancelled):
         store.upload("evidence/a", data, tick=lambda n: stop.set(), cancel=stop)
-    assert not fake.files and not fake.uploads
+    assert not fake.named("evidence/a") and not fake.uploads
     fake.fail = lambda m, path, q: (403, "storageQuotaExceeded") if m == "PUT" else None
     with pytest.raises(s3.BucketError) as e:
         store.upload("evidence/a", data)
-    assert e.value.why is s3.Why.FULL and not fake.files and not fake.uploads
+    assert e.value.why is s3.Why.FULL and not fake.named("evidence/a") and not fake.uploads
 
 
 def test_an_upload_is_sent_to_google_alone(store, fake, monkeypatch):
@@ -229,7 +243,7 @@ def test_signing_in_with_google_opens_their_page_and_gives_the_account(account, 
 def test_a_person_who_says_no_to_google_is_not_signed_in(account, fake):
     with pytest.raises(s3.BucketError) as e:
         drive.sign_in(fake.CLIENT, lambda url: fake.browser(url, error="access_denied", state=_state(url)))
-    assert e.value.why is s3.Why.DENIED
+    assert e.value.why is s3.Why.NOT_ALLOWED
 
 
 def test_an_answer_that_is_not_to_this_sign_in_is_not_taken(account, fake):
@@ -253,7 +267,7 @@ def test_a_sign_in_without_leave_to_keep_files_is_not_one(account, fake):
 
     with pytest.raises(s3.BucketError) as e:
         drive.sign_in(fake.CLIENT, unticked)
-    assert e.value.why is s3.Why.DENIED
+    assert e.value.why is s3.Why.NOT_ALLOWED
 
 
 def _state(url: str) -> str:
