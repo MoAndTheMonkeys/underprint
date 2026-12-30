@@ -72,18 +72,8 @@ def test_of_two_files_with_one_key_the_first_made_is_the_one_whatever_the_order_
 
 
 def hides(fake, monkeypatch, *ids):
-    """Google lists a new file a moment late: these are not listed yet."""
-    shown = fake._list
-
-    def late(h, q):
-        files, hidden = fake.files, {i: f for i, f in fake.files.items() if i in ids or "*" in ids}
-        fake.files = {i: f for i, f in files.items() if i not in hidden}
-        try:
-            shown(h, q)
-        finally:
-            fake.files = files
-
-    monkeypatch.setattr(fake, "_list", late)
+    """Google lists a new file a moment late: these are not listed yet ("*": none is)."""
+    monkeypatch.setattr(fake, "unlisted", lambda id_: id_ in ids or "*" in ids)
 
 
 def test_a_new_file_google_does_not_list_yet_is_there_all_the_same(store, fake, monkeypatch):

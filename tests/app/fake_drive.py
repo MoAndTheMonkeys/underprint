@@ -24,6 +24,7 @@ class FakeDrive:
         self.uploads: dict[str, dict] = {}
         self.log: list[tuple[str, str]] = []
         self.fail = lambda method, path, query: None  # (HTTP status, Google's reason), or None
+        self.unlisted = lambda id_: False  # a file it has and does not list yet
         self.tokens: list[str] = []  # the access tokens given out; only the last one is good
         self.page, self.ids = page, itertools.count(1)
         outer = self
@@ -178,6 +179,7 @@ class FakeDrive:
         assert "trashed = false" in q["q"], "a file in the bin is gone for its owner"
         m = re.search(r"appProperties has \{ key='([\w-]+)' and value='([^']+)' \}", q["q"])
         ids = [i for i, f in self.files.items() if not m or f["appProperties"].get(m[1]) == m[2]]
+        ids = [i for i in ids if not self.unlisted(i)]
         start = int(q.get("pageToken", 0))
         more = {"nextPageToken": str(start + self.page)} if start + self.page < len(ids) else {}
         h._answer(200, {"files": [self._shown(i) for i in ids[start : start + self.page]]} | more)
