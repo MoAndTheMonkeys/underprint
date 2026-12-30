@@ -9,6 +9,7 @@ from fake_drive import FakeDrive
 from stand_in import Computer
 
 from underprint import forensic
+from underprint.checks import checks_log
 from underprint.embed import Manifest
 from underprint.progress import Cancelled
 from underprint_app import drive, s3, vault
@@ -274,6 +275,7 @@ def test_two_computers_that_save_one_job_unseen_by_each_other_end_with_one_story
     with monkeypatch.context() as m:
         hides(fake, m, first)
         mac.sync()
+        mac.sync()  # nor is it listed by now
     assert len([f for f in fake.files.values() if f["name"].endswith("/000001")]) == 2
     mac.sync()
     got = Computer(tmp_path / "third", access)
@@ -285,7 +287,31 @@ def test_two_computers_that_save_one_job_unseen_by_each_other_end_with_one_story
     assert not [p for m, p in fake.log[n:] if m != "GET" and "/files" in p], "and it is settled"
 
 
-def test_a_vault_that_is_gone_or_another_is_said_and_gets_nothing(account, fake, tmp_path):
+def test_a_new_vault_google_lists_late_is_not_called_gone(account, fake, tmp_path, monkeypatch):
+    access, _ = vault.create(account, "correct horse battery")
+    pc = Computer(tmp_path / "pc", access)
+    path = pc.job()
+    (file,) = [i for i, f in fake.files.items() if f["name"] == "vault.json"]
+    with monkeypatch.context() as m:
+        hides(fake, m, file)
+        monkeypatch.setattr(vault, "sleep", lambda s: m.undo())
+        assert pc.sync().saved == {path: vault.Saved.COMPLETE}
+
+
+def test_leave_withdrawn_while_a_job_comes_down_ends_the_sync(account, fake, tmp_path):
+    access, _ = vault.create(account, "correct horse battery")
+    pc = Computer(tmp_path / "pc", access)
+    checks_log(pc.job()).write_text('{"date": "1"}\n', encoding="utf-8")
+    pc.sync()
+    for part in ("tracks/", "checks/"):
+        (id_,) = [i for i, f in fake.files.items() if f["name"].startswith(part)]
+        fake.fail = lambda m, path, q, id_=id_: (401, "authError") if path.endswith(id_) else None
+        with pytest.raises(s3.BucketError) as e:
+            Computer(tmp_path / part, access).sync()
+        assert e.value.why is s3.Why.NOT_ALLOWED
+
+
+def test_a_vault_that_is_gone_or_another_is_said_and_gets_nothing(account, fake, tmp_path, monkeypatch):
     """The folder is among the person's own files: they may put it in the trash."""
     access, _ = vault.create(account, "correct horse battery")
     pc = Computer(tmp_path / "pc", access)
@@ -293,6 +319,7 @@ def test_a_vault_that_is_gone_or_another_is_said_and_gets_nothing(account, fake,
     pc.sync()
     kept = dict(fake.files)
     fake.files.clear()
+    monkeypatch.setattr(vault, "sleep", lambda s: None)
     with pytest.raises(vault.VaultError) as e:
         pc.sync()
     assert e.value.why is vault.Why.GONE and not fake.files, "a job there that nobody could open is no job"

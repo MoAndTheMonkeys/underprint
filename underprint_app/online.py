@@ -185,7 +185,8 @@ class Online(QObject):
                 self._again = True  # the next sync sees them in the library, and notes it
         elif isinstance(ev, Failed):
             self.trouble = ev.problem.message
-            self._saved = saved_here(self.folder)
+            gone = self.trouble == fault_words(VaultError(Why.GONE))
+            self._saved = {} if gone else saved_here(self.folder)
         self.changed.emit()
         if run.phase in (Phase.DONE, Phase.FAILED) and self._again:
             QTimer.singleShot(0, self.sync)
@@ -373,6 +374,7 @@ class OnlineDialog(QDialog):
 
     def _way(self) -> None:
         """Show the form of the way chosen."""
+        self._google = None
         self.msg.clear()
         way = self.which.currentText()
         for name, f in self.ways.items():
@@ -474,10 +476,9 @@ class OnlineDialog(QDialog):
                 self.renew_msg.clear()
                 self._note = self.online.renew(ev.outcome)
                 self._say()
-                return
-            self._google = ev.outcome
-            QTimer.singleShot(0, self, self._go_on)  # once this run's driver is free
-            return
+            else:
+                self._google = ev.outcome
+                QTimer.singleShot(0, self, self._go_on)  # once this run's driver is free
         elif isinstance(ev, Finished):
             self._google = None
             access, code, recovery = ev.outcome
@@ -492,8 +493,12 @@ class OnlineDialog(QDialog):
         self._ready()
 
     def _go_on(self) -> None:
-        if self.isVisible():  # not cancelled meanwhile
+        if self.isVisible() and self.request() is not None:  # not cancelled meanwhile
             self.start()
+        elif self._google:
+            self.msg.show_message(
+                f"Google let you in as {self._google.email}. Type the passphrase in both fields.", "info"
+            )
 
     # ---------- the recovery key, shown once ----------
 
@@ -642,6 +647,7 @@ class OnlineDialog(QDialog):
     def _sign_out(self) -> None:
         if self._held() or not self.online.sign_out():
             return
+        self.driver.stop_now()
         self._show()
         if self.online.trouble:
             self.msg.show_message(self.online.trouble)

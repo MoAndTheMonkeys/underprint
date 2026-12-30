@@ -43,6 +43,7 @@ import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from time import sleep
 
 import numpy as np
 
@@ -104,6 +105,9 @@ class Connection:
     def from_raw(d: dict) -> Connection:
         return Connection(*(str(d[k]) for k in ("endpoint", "bucket", "key_id", "secret")))
 
+
+ENDS = (Fault.OFFLINE, Fault.NOT_ALLOWED)  # what stops a whole sync: the next request would fail too
+LATE_S = 3.0  # Google may list a file this long after it was made
 
 Storage = Connection | drive.Account  # where a vault is kept: a bucket, or the person's own Google Drive
 Store = Bucket | drive.Drive  # that storage, opened
@@ -382,7 +386,7 @@ class _Sync:
         try:
             work()
         except BucketError as e:
-            if e.why in (Fault.OFFLINE, Fault.NOT_ALLOWED):
+            if e.why in ENDS:
                 raise
             self.problems.append(f"{job}: {fault_words(e)}")
         except (VaultError, EngineError, OSError, ValueError) as e:
@@ -391,6 +395,9 @@ class _Sync:
     def _same_vault(self, file: Object | None) -> None:
         """Nothing goes to a storage without this computer's vault (its folder was deleted, or it is another
         account's): nobody could open it there. The file is read when it is not the one read last."""
+        if file is None and not self.bucket.ONLY_NEW_IS_SURE:
+            sleep(LATE_S)
+            file = self.bucket.head("vault.json")
         if file is not None and self.state.get("vault_file") == file.etag:
             return
         try:
@@ -662,7 +669,8 @@ class _Sync:
         digest = hashlib.sha256(text.encode()).hexdigest()
         known, latest = self.state["jobs"].get(id_), self.revisions.get(id_, 0)
         at_it = known and known.get("revision") == latest
-        sure = not at_it or known.get("sure", True)  # that this revision there is the one saved from here
+        file = self._file_of(id_, latest)
+        sure = not at_it or known.get("file", file) == file  # that it is still the one this computer knows
         if at_it and sure and known.get("digest") == digest:
             return m
         there = self._get_job(id_, latest) if latest else None
@@ -683,9 +691,8 @@ class _Sync:
                     digest = self._put(id_, j, text, there["key_file"])
                     m = Manifest.load(j.manifest)
                 there = {"key_file": text}
-        sure = True
         if there is None or there["key_file"] != text:
-            sure = self.bucket.ONLY_NEW_IS_SURE  # else the next sync looks whose it is
+            file = None if self.bucket.ONLY_NEW_IS_SURE else ""  # "": the next sync looks whose it is
             latest += 1
             name = f"jobs/{id_}/{latest:06d}"
             data = json.dumps(dict(key_file=text, created=j.created), ensure_ascii=False).encode()
@@ -697,8 +704,16 @@ class _Sync:
                         "another computer is saving it too. It is looked at again next time."
                     ) from e
                 raise
-        self.state["jobs"][id_] = dict(revision=latest, digest=digest, sure=sure)
+        self.state["jobs"][id_] = dict(revision=latest, digest=digest)
+        if file is not None:
+            self.state["jobs"][id_]["file"] = file
         return m
+
+    def _file_of(self, id_: str, revision: int) -> str | None:
+        """Which of the files that computers may each have made of a revision is the one, by its id; None in a
+        storage that takes only one."""
+        o = self.there.get(f"jobs/{id_}/{revision:06d}")
+        return None if o is None or self.bucket.ONLY_NEW_IS_SURE else o.etag
 
     # ---------- one job, down ----------
 
@@ -753,7 +768,7 @@ class _Sync:
             data = unseal(self.access, name, self.bucket.get(name))
             track = np.load(io.BytesIO(data), allow_pickle=False)
         except (VaultError, BucketError, ValueError) as e:  # the evidence holds it too
-            if isinstance(e, BucketError) and e.why is Fault.OFFLINE:
+            if isinstance(e, BucketError) and e.why in ENDS:
                 raise
             self.problems.append(f"{m.job}: its film's track online can't be read, so a trace takes longer.")
             return
@@ -779,7 +794,7 @@ class _Sync:
                 try:
                     new.append(unseal(self.access, k, self.bucket.get(k)).decode("utf-8"))
                 except (VaultError, BucketError) as e:  # one check's trouble holds back nothing else
-                    if isinstance(e, BucketError) and e.why is Fault.OFFLINE:
+                    if isinstance(e, BucketError) and e.why in ENDS:
                         raise
                     self.problems.append(f"A check of {manifest.name}: {fault_words(e)}")
         if new:

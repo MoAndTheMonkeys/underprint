@@ -213,12 +213,20 @@ def test_another_account_can_be_chosen_after_the_wrong_one(window, make_store, g
     dlg = window(make_store("pc")).open_online()
     with_google(dlg)
     qtbot.waitUntil(lambda: "does not open" in dlg.msg.text.text(), timeout=30_000)
+    dlg.again.setText("half typed")
     dlg.msg.action.click()
     qtbot.waitUntil(lambda: len(google.opened) == 2, timeout=30_000)
+    qtbot.waitUntil(lambda: dlg.passphrase.isEnabled() and "both" in dlg.msg.text.text(), timeout=30_000)
+    dlg.again.setText(PASS)
+    dlg.go.click()
+    qtbot.waitUntil(lambda: "does not open" in dlg.msg.text.text(), timeout=30_000)
+    assert len(google.opened) == 2, "they had signed in"
+    dlg.which.buttons[2].click()
+    assert dlg._google is None and not dlg.msg.isVisible(), "a code has nothing to do with that account"
 
 
 def test_a_google_sign_in_that_ran_out_is_renewed_and_nothing_here_is_lost(
-    window, make_store, tmp_path, google, kept, qtbot
+    window, make_store, tmp_path, google, kept, qtbot, monkeypatch
 ):
     access, _ = vault.create(drive.Account(google.CLIENT, google.REFRESH, google.EMAIL), PASS)
     pc = Computer(tmp_path / "pc", access)
@@ -227,12 +235,19 @@ def test_a_google_sign_in_that_ran_out_is_renewed_and_nothing_here_is_lost(
     w = window(make_store("mac"))
     w.online.sign_in(online.Account(access, ""))
     qtbot.waitUntil(lambda: bool(w.library.entries) and not w.online.driver.busy, timeout=30_000)
+    monkeypatch.setattr(vault, "sleep", lambda s: None)
     google.REFRESH = "a new one"  # the old one ran out
     checks_log(w.library.entries[0].manifest).write_text('{"date": "1"}\n', encoding="utf-8")
     w.online.sync()
     qtbot.waitUntil(lambda: "Google did not let" in w.online.trouble, timeout=30_000)
     dlg = w.open_online()
     assert dlg.renew_btn.isVisible() and "sign out" not in w.online.trouble.lower()
+    kept_there, google.files = google.files, {}  # they choose another account first
+    dlg.renew_btn.click()
+    qtbot.waitUntil(lambda: "another Google account" in w.online.trouble, timeout=30_000)
+    assert w.online.saved(w.library.entries[0].manifest) is Saved.NOT_YET, "it is not there"
+    assert dlg.renew_btn.isVisible() and dlg.renew_btn.isEnabled()
+    google.files = kept_there
     dlg.renew_btn.click()
     qtbot.waitUntil(lambda: not w.online.trouble and w.online.last is not None, timeout=30_000)
     qtbot.waitUntil(lambda: not w.online.driver.busy, timeout=30_000)
