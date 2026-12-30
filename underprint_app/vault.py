@@ -1,8 +1,9 @@
-"""The online vault: a person's jobs in their own storage bucket (underprint_app/s3.py), encrypted on this
-computer before they leave it, so any computer they sign in on lists every job and can trace a file
-against all of them. The copies are never sent, and a trace never needs them.
+"""The online vault: a person's jobs in their own storage bucket (underprint_app/s3.py) or their own Google
+Drive (underprint_app/drive.py), encrypted on this computer before they leave it, so any computer they sign in
+on lists every job and can trace a file against all of them. The copies are never sent, and a trace never
+needs them.
 
-What is in the bucket:
+What is in the bucket, or the Drive:
 
     vault.json                 the vault's id, and its key locked twice: by the passphrase and by the
                                recovery key (scrypt, then AES-256-GCM)
@@ -42,6 +43,7 @@ import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from time import sleep
 
 import numpy as np
 
@@ -51,6 +53,7 @@ from underprint.embed import Manifest, sha256
 from underprint.errors import EngineError, EvidenceDamaged
 from underprint.progress import CancelToken, Progress, Reporter, check
 
+from . import drive
 from .s3 import Bucket, BucketError, Object
 from .s3 import Why as Fault
 from .search import DiskMemo
@@ -74,6 +77,7 @@ class Why(enum.Enum):
     NOT_EMPTY = "not empty"  # the bucket holds something else
     LATER_VERSION = "later version"
     DAMAGED = "damaged"
+    GONE = "gone"  # the storage does not hold the vault this computer is signed in to
 
 
 class VaultError(Exception):
@@ -102,11 +106,22 @@ class Connection:
         return Connection(*(str(d[k]) for k in ("endpoint", "bucket", "key_id", "secret")))
 
 
+ENDS = (Fault.OFFLINE, Fault.NOT_ALLOWED)  # what stops a whole sync: the next request would fail too
+LATE_S = 3.0  # Google may list a file this long after it was made
+
+Storage = Connection | drive.Account  # where a vault is kept: a bucket, or the person's own Google Drive
+Store = Bucket | drive.Drive  # that storage, opened
+
+
+def _storage(d: dict) -> Storage:
+    return drive.Account.from_raw(d) if d.get("kind") == "google" else Connection.from_raw(d)
+
+
 @dataclass(frozen=True)
 class Access:
     """A vault opened: what this computer keeps, in the system's own credential store, while signed in."""
 
-    connection: Connection
+    connection: Storage
     vault_id: str
     key: bytes = field(repr=False)
 
@@ -116,7 +131,7 @@ class Access:
     @staticmethod
     def loads(text: str) -> Access:
         d = json.loads(text)
-        return Access(Connection.from_raw(d["connection"]), str(d["vault"]), bytes.fromhex(d["key"]))
+        return Access(_storage(d["connection"]), str(d["vault"]), bytes.fromhex(d["key"]))
 
 
 # ---------- locks: the passphrase, the recovery key, the sign-in code ----------
@@ -176,7 +191,7 @@ def _typed(secret: str) -> str:
     return key if re.fullmatch(r"[A-Z2-7]{32}", key) else secret
 
 
-def create(conn: Connection, passphrase: str) -> tuple[Access, str]:
+def create(conn: Storage, passphrase: str) -> tuple[Access, str]:
     """Make a vault in an empty bucket; the access to it, and its recovery key, which is kept nowhere."""
     if len(passphrase.strip()) < SHORTEST:
         raise VaultError(Why.WEAK)
@@ -203,7 +218,7 @@ def create(conn: Connection, passphrase: str) -> tuple[Access, str]:
     return Access(conn, vault_id, key), "-".join(re.findall("....", recovery))
 
 
-def sign_in(conn: Connection, secret: str) -> Access:
+def sign_in(conn: Storage, secret: str) -> Access:
     """Open the bucket's vault with its passphrase, or its recovery key."""
     bucket = conn.open()
     try:
@@ -366,21 +381,42 @@ class _Sync:
         os.replace(tmp, self.req.folder / STATE)
 
     def _alone(self, job: str, work: Callable[[], None]) -> None:
-        """One job's trouble is its own; without a connection there is no use in going on."""
+        """One job's trouble is its own; without a connection, or leave, there is no use in going on."""
         check(self.cancel)
         try:
             work()
         except BucketError as e:
-            if e.why is Fault.OFFLINE:
+            if e.why in ENDS:
                 raise
             self.problems.append(f"{job}: {fault_words(e)}")
         except (VaultError, EngineError, OSError, ValueError) as e:
             self.problems.append(f"{job}: {e}")
 
+    def _same_vault(self, file: Object | None) -> None:
+        """Nothing goes to a storage without this computer's vault (its folder was deleted, or it is another
+        account's): nobody could open it there. The file is read when it is not the one read last."""
+        if file is None and not self.bucket.ONLY_NEW_IS_SURE:
+            sleep(LATE_S)
+            file = self.bucket.head("vault.json")
+        if file is not None and self.state.get("vault_file") == file.etag:
+            return
+        try:
+            same = file is not None and json.loads(self.bucket.get(file.key))["vault"] == self.access.vault_id
+        except (ValueError, KeyError, TypeError) as e:
+            raise VaultError(Why.DAMAGED, str(e)) from e
+        if not same:
+            self.state.pop("vault_file", None)
+            for job in self.state["jobs"].values():  # until a sync finds them there again
+                job["saved"] = Saved.NOT_YET.value
+            self._keep_state()
+            raise VaultError(Why.GONE)
+        self.state["vault_file"] = file.etag
+
     def run(self) -> Synced:
         self._say("Looking at what is online")
         there = {o.key: o for o in self.bucket.list("")}
         self.there = there
+        self._same_vault(there.get("vault.json"))
         self.revisions: dict[str, int] = {}
         for k in there:
             if m := re.fullmatch(r"jobs/([0-9a-f]{32})/(\d{6})", k):
@@ -636,12 +672,15 @@ class _Sync:
         `text`: the key file as `m` was read from it. `no_good`: evidence online that is not whole."""
         digest = hashlib.sha256(text.encode()).hexdigest()
         known, latest = self.state["jobs"].get(id_), self.revisions.get(id_, 0)
-        if known and known.get("revision") == latest and known.get("digest") == digest:
+        at_it = known and known.get("revision") == latest
+        file = self._file_of(id_, latest)
+        sure = not at_it or known.get("file", file) == file  # that it is still the one this computer knows
+        if at_it and sure and known.get("digest") == digest:
             return m
         there = self._get_job(id_, latest) if latest else None
         if there is not None and there["key_file"] != text:
             theirs = self._checked(there["key_file"], m.key_hex)
-            changed = known and known.get("digest") != digest
+            changed = known and (known.get("digest") != digest or not sure)
             if m.evidence is None:
                 there = {"key_file": text}  # nothing here is newer: nothing goes up
                 if theirs.evidence is not None:
@@ -657,6 +696,7 @@ class _Sync:
                     m = Manifest.load(j.manifest)
                 there = {"key_file": text}
         if there is None or there["key_file"] != text:
+            file = None if self.bucket.ONLY_NEW_IS_SURE else ""  # "": the next sync looks whose it is
             latest += 1
             name = f"jobs/{id_}/{latest:06d}"
             data = json.dumps(dict(key_file=text, created=j.created), ensure_ascii=False).encode()
@@ -669,7 +709,15 @@ class _Sync:
                     ) from e
                 raise
         self.state["jobs"][id_] = dict(revision=latest, digest=digest)
+        if file is not None:
+            self.state["jobs"][id_]["file"] = file
         return m
+
+    def _file_of(self, id_: str, revision: int) -> str | None:
+        """Which of the files that computers may each have made of a revision is the one, by its id; None in a
+        storage that takes only one."""
+        o = self.there.get(f"jobs/{id_}/{revision:06d}")
+        return None if o is None or self.bucket.ONLY_NEW_IS_SURE else o.etag
 
     # ---------- one job, down ----------
 
@@ -724,7 +772,7 @@ class _Sync:
             data = unseal(self.access, name, self.bucket.get(name))
             track = np.load(io.BytesIO(data), allow_pickle=False)
         except (VaultError, BucketError, ValueError) as e:  # the evidence holds it too
-            if isinstance(e, BucketError) and e.why is Fault.OFFLINE:
+            if isinstance(e, BucketError) and e.why in ENDS:
                 raise
             self.problems.append(f"{m.job}: its film's track online can't be read, so a trace takes longer.")
             return
@@ -750,7 +798,7 @@ class _Sync:
                 try:
                     new.append(unseal(self.access, k, self.bucket.get(k)).decode("utf-8"))
                 except (VaultError, BucketError) as e:  # one check's trouble holds back nothing else
-                    if isinstance(e, BucketError) and e.why is Fault.OFFLINE:
+                    if isinstance(e, BucketError) and e.why in ENDS:
                         raise
                     self.problems.append(f"A check of {manifest.name}: {fault_words(e)}")
         if new:
@@ -780,7 +828,7 @@ def _file_name(job: str) -> str:
 
 
 def _bring(
-    bucket: Bucket,
+    bucket: Store,
     name: str,
     about: dict,
     to: Path,
@@ -854,10 +902,13 @@ def fault_words(e: BucketError | VaultError) -> str:
         Why.WRONG_PASSPHRASE: "That passphrase does not open it.",
         Why.WEAK: f"Choose a passphrase of at least {SHORTEST} characters: a few words are easiest to remember.",
         Why.BAD_CODE: "That is not a whole sign-in code. Copy it again from the computer that is signed in.",
-        Why.NO_VAULT: "This bucket holds no Underprint jobs yet.",
-        Why.EXISTS: "This bucket already holds Underprint jobs. Sign in to them instead.",
-        Why.NOT_EMPTY: "This bucket already holds other files. Make a new, empty bucket for Underprint, and use it "
-        "for nothing else.",
+        Why.NO_VAULT: "It holds no Underprint jobs yet.",
+        Why.EXISTS: "It already holds Underprint jobs. Sign in to them instead.",
+        Why.NOT_EMPTY: "It already holds other files. A bucket: make a new, empty bucket for Underprint, and use it "
+        "for nothing else. Google Drive: restore what was deleted from Underprint's folder.",
         Why.LATER_VERSION: "These jobs were saved by a later version of Underprint. Update Underprint first.",
         Why.DAMAGED: "It was changed or damaged online, so it was not used.",
+        Why.GONE: "Your online storage does not hold the jobs this computer signed in to, so nothing was sent. If "
+        "they were deleted there, restore them from its trash; if you signed in to another Google account, sign "
+        "in again with the right one.",
     }[e.why]

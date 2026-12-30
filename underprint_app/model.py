@@ -120,7 +120,14 @@ class CancelledEv:
     leftovers: tuple[Path, ...] = ()  # files a hard stop could not remove
 
 
-EngineEvent = Started | Progressed | Logged | Finished | Failed | CancelledEv
+@dataclass(frozen=True)
+class Browse:
+    """The engine waits for the person to answer on this page, in their browser."""
+
+    url: str
+
+
+EngineEvent = Started | Progressed | Logged | Browse | Finished | Failed | CancelledEv
 
 
 @dataclass(frozen=True)

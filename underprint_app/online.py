@@ -6,13 +6,13 @@ from __future__ import annotations
 import json
 import shutil
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import partial
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
@@ -24,12 +24,26 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import credentials
+from . import credentials, drive
 from .driver import RunDriver
-from .model import Failed, Finished, Phase
-from .runner import EngineProcess, run_open_vault, run_sync
+from .model import Browse, Failed, Finished, Phase
+from .runner import EngineProcess, run_google_sign_in, run_open_vault, run_sync
+from .s3 import BucketError
+from .s3 import Why as Fault
 from .search import TRACKS
-from .vault import SHORTEST, Access, LocalJob, Saved, Synced, SyncRequest, fetch_evidence, saved_here
+from .vault import (
+    SHORTEST,
+    Access,
+    LocalJob,
+    Saved,
+    Synced,
+    SyncRequest,
+    VaultError,
+    Why,
+    fault_words,
+    fetch_evidence,
+    saved_here,
+)
 from .widgets import InlineMessage, Segmented, Sheet, button, form, label
 
 EVERY_MS = 10 * 60 * 1000  # how often other computers' jobs are looked for while Underprint is open
@@ -120,6 +134,13 @@ class Online(QObject):
         self.sync()
         return note
 
+    def renew(self, google: drive.Account) -> str:
+        """Go on with a new Google sign-in. What is here stays, and what waited goes online, once the sync
+        has found the same vault there."""
+        access = replace(self.account.access, connection=google)
+        self.driver.stop_now()
+        return self.sign_in(replace(self.account, access=access))
+
     def sign_out(self) -> bool:
         """Forget the account and remove the jobs that came from online. Nothing online changes, and the
         jobs made on this computer stay. False, with nothing done, while a trace reads them."""
@@ -181,16 +202,27 @@ class Online(QObject):
 
 @dataclass(frozen=True)
 class OpenRequest:
-    """What the sign-in form holds: the storage's own details, or a sign-in code."""
+    """What the sign-in form holds: the storage's own details, a Google account, or a sign-in code."""
 
     passphrase: str = field(repr=False)
     details: tuple[str, str, str, str] | None = field(default=None, repr=False)
     code: str = field(default="", repr=False)
+    google: drive.Account | None = field(default=None, repr=False)
+    new: bool = False  # they were told that this Google Drive holds no jobs, and want to start there
+
+
+def browse(url: str) -> None:
+    """Open Google's sign-in page, and no other, in the person's browser."""
+    if url.startswith(f"{drive.AUTH_URL}?"):
+        QDesktopServices.openUrl(QUrl(url, QUrl.ParsingMode.StrictMode))
+
+
+GOOGLE, BUCKET, CODE = "Google Drive", "Cloudflare R2", "Sign-in code"  # the ways to sign in
 
 
 class OnlineDialog(QDialog):
-    """Sign in on the first computer (the storage's details) or another one (a sign-in code); once signed
-    in, how things stand, the code for the next computer, and Sign Out."""
+    """Sign in with a Google account, with a bucket's details, or with a code from a computer that is signed
+    in to a bucket; once signed in, how things stand, the way for the next computer, and Sign Out."""
 
     def __init__(self, online: Online, parent: QWidget | None = None):
         super().__init__(parent)
@@ -200,10 +232,14 @@ class OnlineDialog(QDialog):
         self.resize(560, 520)
         self.driver = RunDriver(self)
         self.driver.changed.connect(self._opened)
+        self.client = drive.client()
+        self._google: drive.Account | None = None  # allowed on Google's page; the passphrase may yet be wrong
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
         self.pages = QStackedWidget()
+        self.renew_btn = button("Sign In to Google Again", "primary", None, self.ask_google)
+        self.renew_msg = InlineMessage()
         for page in (self._sign_in_page(), self._recovery_page(), self._account_page()):
             self.pages.addWidget(page)
         root.addWidget(self.pages, 1)
@@ -240,15 +276,28 @@ class OnlineDialog(QDialog):
     # ---------- signing in ----------
 
     def _sign_in_page(self) -> QWidget:
-        self.which = Segmented(["First computer", "Another computer"])
-        self.which.currentIndexChanged.connect(lambda i: (self.forms.setCurrentIndex(i), self._ready()))
+        self.which = Segmented([*([GOOGLE] if self.client else []), BUCKET, CODE])
+        self.which.currentIndexChanged.connect(lambda i: self._way())
         self.address = self._field(hint="https://….r2.cloudflarestorage.com")
         self.bucket = self._field(hint="underprint")
         self.key_id = self._field()
         self.secret = self._field(secret=True)
         self.passphrase = self._field(secret=True, hint=f"At least {SHORTEST} characters: a few words, say")
         self.again = self._field(secret=True)
-        first = form(
+        google = form(
+            [
+                label(
+                    "Your jobs are kept in your own Google Drive, in a folder of their own. Google opens in your "
+                    "browser and asks you to allow it. Underprint can reach only the files it puts there itself, "
+                    "and never sees your Google password.",
+                    "hint",
+                    wrap=True,
+                ),
+            ],
+            margins=(20, 6, 20, 6),
+            label_w=90,
+        )
+        bucket = form(
             [
                 label(
                     "Your jobs are kept in a Cloudflare R2 bucket of your own: make an empty "
@@ -260,17 +309,18 @@ class OnlineDialog(QDialog):
                 ("Bucket", self.bucket),
                 ("Access key ID", self.key_id),
                 ("Secret key", self.secret),
-                ("Passphrase", self.passphrase),
-                ("Again", self.again),
-                label(
-                    "Everything is locked with the passphrase before it leaves this computer: nobody else, "
-                    "the storage's owner included, can read it. Jobs already there open with theirs, or "
-                    "with their recovery key.",
-                    "hint",
-                    wrap=True,
-                ),
             ],
             margins=(20, 6, 20, 6),
+            label_w=90,
+        )
+        self.lock_note = label("", "hint", wrap=True)
+        self.lock = form(
+            [
+                ("Passphrase", self.passphrase),
+                ("Again", self.again),
+                self.lock_note,
+            ],
+            margins=(20, 0, 20, 6),
             label_w=90,
         )
         self.code = QPlainTextEdit()
@@ -280,7 +330,8 @@ class OnlineDialog(QDialog):
         other = form(
             [
                 label(
-                    "On a computer that is signed in, open Jobs Online and choose Copy Sign-in Code.",
+                    "On a computer that is signed in to your bucket, open Jobs Online and choose Copy Sign-in "
+                    "Code.",
                     "hint",
                     wrap=True,
                 ),
@@ -290,14 +341,13 @@ class OnlineDialog(QDialog):
             margins=(20, 6, 20, 6),
             label_w=90,
         )
-        self.forms = QStackedWidget()
-        for f in (first, other):
-            page = QWidget()
-            lay = QVBoxLayout(page)
-            lay.setContentsMargins(0, 0, 0, 0)
+        self.ways = {GOOGLE: google, BUCKET: bucket, CODE: other}
+        self.forms = QWidget()
+        lay = QVBoxLayout(self.forms)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        for f in (google, bucket, self.lock, other):
             lay.addWidget(f)
-            lay.addStretch(1)  # the rows keep together at the top
-            self.forms.addWidget(page)
         for e in (
             self.address,
             self.bucket,
@@ -318,36 +368,119 @@ class OnlineDialog(QDialog):
         self.go = button("Sign In", "primary", None, self.start)
         self.go.setDefault(True)
         row.addWidget(self.go)
+        self._way()
         return page
+
+    def _way(self) -> None:
+        """Show the form of the way chosen."""
+        self._google = None
+        self.msg.clear()
+        way = self.which.currentText()
+        for name, f in self.ways.items():
+            f.setVisible(name == way)
+        self.lock.setVisible(way != CODE)
+        self.lock_note.setText(
+            "Everything is locked with the passphrase before it leaves this computer: nobody else, "
+            f"{'Google' if way == GOOGLE else 'Cloudflare'} included, can read it. On your next computer use the "
+            "same one: jobs already there open with theirs, or with their recovery key."
+        )
+        self.go.setText("Sign In with Google" if way == GOOGLE else "Sign In")
+        self._ready()
 
     def request(self) -> OpenRequest | None:
         """The form as filled, or None while something is missing."""
-        if self.which.currentIndex() == 1:
+        way = self.which.currentText()
+        if way == CODE:
             code, said = self.code.toPlainText().strip(), self.code_pass.text()
             return OpenRequest(said, code=code) if code and said else None
-        details = tuple(e.text().strip() for e in (self.address, self.bucket, self.key_id, self.secret))
         said = self.passphrase.text()
+        if way == GOOGLE:
+            return OpenRequest(said, google=self._google) if said and said == self.again.text() else None
+        details = tuple(e.text().strip() for e in (self.address, self.bucket, self.key_id, self.secret))
         details = (details[0].rstrip("/").removesuffix(f"/{details[1]}"), *details[1:])  # as R2 shows it
         return OpenRequest(said, details) if all(details) and said and said == self.again.text() else None
 
     def _ready(self) -> None:
-        self.go.setEnabled(self.request() is not None and not self.driver.busy)
+        busy = self.driver.busy
+        self.go.setEnabled(self.request() is not None and not busy)
+        self.which.setEnabled(not busy)
+        self.forms.setEnabled(not busy)
+        self.renew_btn.setEnabled(not busy)
 
-    def start(self) -> None:
+    def start(self, new: bool = False) -> None:
         req = self.request()
         if req is None or self.driver.busy:
             return
-        self.msg.show_message("Opening your jobs online…", "info")
+        req = replace(req, new=new)
+        if self.which.currentText() == GOOGLE and req.google is None:
+            if len(req.passphrase.strip()) < SHORTEST:
+                self.msg.show_message(fault_words(VaultError(Why.WEAK)))
+            else:
+                self.ask_google()
+            return
+        self._run(run_open_vault, req, "Opening your jobs online…")
+
+    def ask_google(self) -> None:
+        self._google = None
+        self._run(run_google_sign_in, self.client, "Asking Google…")
+
+    def _run(self, target: Callable, req: object, words: str) -> None:
+        self._told().show_message(words, "info")
         try:
-            self.driver.start(EngineProcess(run_open_vault, req))
+            self.driver.start(EngineProcess(target, req))
         except OSError as e:
-            self.msg.show_message(f"Can't sign in: {e}")
+            self._told().show_message(f"Can't sign in: {e}")
         self._ready()
+
+    def _told(self) -> InlineMessage:
+        """Where the page in view says things."""
+        return self.renew_msg if self.online.signed_in else self.msg
+
+    def _failed(self, words: str) -> None:
+        """Say it. A Google account stays chosen only while its passphrase may have been mistyped."""
+        google, self._google = self._google, None
+        if google and words == fault_words(VaultError(Why.NO_VAULT)):
+            empty = f"The Google Drive of {google.email} holds no Underprint jobs yet."
+            ways = f"{empty} Start there, or sign in again to choose another account."
+
+            def start_there() -> None:
+                if self.request() is None:
+                    words = f"{empty} To start there, type the passphrase in both fields."
+                    self.msg.show_message(words, "info", ("Start There", start_there))
+                    return
+                self._google = google
+                self.start(new=True)
+
+            self.msg.show_message(ways, "info", ("Start There", start_there))
+        elif google and words == fault_words(VaultError(Why.WRONG_PASSPHRASE)):
+            self._google = google
+            self.msg.show_message(
+                f"That passphrase does not open the jobs of {google.email}.",
+                action=("Use Another Account", self.ask_google),
+            )
+        else:
+            self._told().show_message(words)
 
     def _opened(self, run, ev) -> None:
         if isinstance(ev, Failed):
-            self.msg.show_message(ev.problem.message)
+            self._failed(ev.problem.message)
+        elif isinstance(ev, Browse):
+            self._told().show_message(
+                "Google has opened in your browser. Choose your account there and allow Underprint.",
+                "info",
+                ("Open Again", lambda: browse(ev.url)),
+            )
+            browse(ev.url)
+        elif isinstance(ev, Finished) and isinstance(ev.outcome, drive.Account):
+            if self.online.signed_in:
+                self.renew_msg.clear()
+                self._note = self.online.renew(ev.outcome)
+                self._say()
+            else:
+                self._google = ev.outcome
+                QTimer.singleShot(0, self, self._go_on)  # once this run's driver is free
         elif isinstance(ev, Finished):
+            self._google = None
             access, code, recovery = ev.outcome
             for e in (self.secret, self.passphrase, self.again, self.code_pass):
                 e.clear()
@@ -358,6 +491,14 @@ class OnlineDialog(QDialog):
             else:
                 self._show()
         self._ready()
+
+    def _go_on(self) -> None:
+        if self.isVisible() and self.request() is not None:  # not cancelled meanwhile
+            self.start()
+        elif self._google:
+            self.msg.show_message(
+                f"Google let you in as {self._google.email}. Type the passphrase in both fields.", "info"
+            )
 
     # ---------- the recovery key, shown once ----------
 
@@ -376,7 +517,7 @@ class OnlineDialog(QDialog):
                 self.recovery,
                 button("Copy", None, None, lambda: QGuiApplication.clipboard().setText(self.recovery.text())),
                 label(
-                    "Keep it in a password manager or on paper, with the storage's details.",
+                    "Keep it in a password manager or on paper, with how you signed in.",
                     "hint",
                     wrap=True,
                 ),
@@ -400,8 +541,13 @@ class OnlineDialog(QDialog):
         """Esc and the close button: the recovery key is not passed by unread."""
         if self.pages.currentIndex() == 1 and not self.kept.isChecked():
             return
-        self.driver.stop_now()
         super().reject()
+
+    def done(self, result: int) -> None:
+        """Closed, whichever way: nothing goes on waiting for Google."""
+        self.driver.stop_now()
+        self._google = None
+        super().done(result)
 
     # ---------- signed in ----------
 
@@ -411,11 +557,14 @@ class OnlineDialog(QDialog):
         self.state = label("", wrap=True)
         self.keep_note = label("", "hint", wrap=True)
         self.sync_btn = button("Sync Now", None, "online", self.online.sync)
+        self.next_note = label("", "hint", wrap=True)
         self.code_btn = button("Copy Sign-in Code", None, "key", self.copy_code)
         body = form(
             [
                 self.where,
                 self.state,
+                self.renew_btn,
+                self.renew_msg,
                 self.sync_btn,
                 label(
                     "Each new job goes online by itself: its key, its names and its evidence (numbers measured "
@@ -424,12 +573,7 @@ class OnlineDialog(QDialog):
                     wrap=True,
                 ),
                 self.code_btn,
-                label(
-                    "On your next computer choose Another computer, paste the code and type your passphrase. "
-                    "The code opens nothing without it.",
-                    "hint",
-                    wrap=True,
-                ),
+                self.next_note,
                 self.keep_note,
             ],
             margins=(20, 12, 20, 12),
@@ -442,13 +586,32 @@ class OnlineDialog(QDialog):
         return page
 
     def _show(self) -> None:
+        self.msg.clear()
+        self.renew_msg.clear()
         self.pages.setCurrentIndex(2 if self.online.signed_in else 0)
         self._ready()
         self._say()
 
     def _say(self) -> None:
         if (a := self.online.account) is not None:
-            self.where.setText(f"Signed in to the bucket “{a.access.connection.bucket}”.")
+            google = isinstance(a.access.connection, drive.Account)
+            self.where.setText(
+                f"Signed in to the Google Drive of {a.access.connection.email}."
+                if google
+                else f"Signed in to the bucket “{a.access.connection.bucket}”."
+            )
+            self.code_btn.setVisible(not google)
+            again = self.online.trouble in (
+                BucketError(Fault.NOT_ALLOWED).words,
+                fault_words(VaultError(Why.GONE)),
+            )
+            self.renew_btn.setVisible(google and again and self.client is not None)
+            self.next_note.setText(
+                "On your next computer sign in with the same Google account and the same passphrase."
+                if google
+                else f"On your next computer choose {CODE}, paste the code and type your passphrase. The code "
+                "opens nothing without it."
+            )
         self.state.setText(self.online.words())
         self.keep_note.setText(self._note)
         self.sync_btn.setEnabled(not self.online.driver.busy)
@@ -472,13 +635,19 @@ class OnlineDialog(QDialog):
             self,
             "Sign out on this computer?",
             "Jobs that came from online leave this computer. Those made here stay, and nothing online changes."
-            + (" The last sync did not finish: what it had not sent yet stays only here." if behind else ""),
+            + (
+                " The last sync did not finish: what it had not sent is not online, and a check made here of a job "
+                "from online is lost."
+                if behind
+                else ""
+            ),
             [("Cancel", None), ("Sign Out", self._sign_out, "danger")],
         )
 
     def _sign_out(self) -> None:
         if self._held() or not self.online.sign_out():
             return
+        self.driver.stop_now()
         self._show()
         if self.online.trouble:
             self.msg.show_message(self.online.trouble)

@@ -12,11 +12,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 from fake_bucket import FakeBucket
-from stand_in import evidence, measures, save_evidence, some_track
+from stand_in import Computer, evidence, measures, save_evidence, some_track
 
 from underprint import forensic, reference, sealed
 from underprint.checks import checks_log
-from underprint.embed import Manifest, Recipient
+from underprint.embed import Manifest
 from underprint.progress import Cancelled
 from underprint_app import s3, vault
 from underprint_app.search import DiskMemo
@@ -46,53 +46,6 @@ def conn(fake):
 @pytest.fixture
 def access(conn):
     return vault.create(conn, PASS)[0]
-
-
-class Computer:
-    """One computer's keys folder, cache and online folder."""
-
-    def __init__(self, root: Path, access: vault.Access):
-        self.root, self.access = root, access
-        self.keys, self.cache, self.online = root / "keys", root / "cache", root / "online"
-        self.keys.mkdir(parents=True)
-        self.jobs: list[vault.LocalJob] = []
-
-    def job(self, name="Film", key=b"k" * 32, evidence=True, film="a" * 64) -> Path:
-        m = Manifest(
-            2, name, key.hex(), str(self.root / "film.mp4"), film, 1280, 720, "24", 240, 24, 900, [],
-            {"pre_filter": None}, [Recipient("r001", "Name One", f"{name}_r001.mp4", "c" * 64)],
-            chain="fps=24/1",
-        )  # fmt: skip
-        path = self.keys / f"{name}.manifest.json"
-        m.save(path)
-        if evidence:
-            save_evidence(path)
-        self.jobs.append(vault.LocalJob(path, "2026-12-25T10:00:00+03:00"))
-        return path
-
-    def older_job(self, small=b"a small film", key=b"k" * 32) -> Path:
-        """A job as 0.15 left it: no evidence, a small encrypted copy of its film beside the key file."""
-        path = self.job(evidence=False, key=key)
-        blob = io.BytesIO()
-        sealed.seal(reference.KIND, [small], blob, key)
-        (self.keys / "Film.reference").write_bytes(blob.getvalue())
-        m = Manifest.load(path)
-        m.reference = dict(
-            file="Film.reference",
-            sha256=hashlib.sha256(blob.getvalue()).hexdigest(),
-            size=len(blob.getvalue()),
-            plain_sha256=hashlib.sha256(small).hexdigest(),
-            chain="setpts=PTS-STARTPTS,fps=24/1",
-            width=640,
-            height=360,
-        )
-        m.save(path)
-        return path
-
-    def sync(self) -> vault.Synced:
-        got = vault.sync(vault.SyncRequest(self.access, tuple(self.jobs), self.cache, self.online))
-        self.jobs += [vault.LocalJob(p.manifest, p.created) for p in got.pulled]
-        return got
 
 
 def flip(path: Path) -> None:

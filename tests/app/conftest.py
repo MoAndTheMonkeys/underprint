@@ -14,7 +14,7 @@ from pathlib import Path
 import fake_engine
 import numpy as np
 import pytest
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QEvent, QSettings
 from PySide6.QtWidgets import QMessageBox, QWidget
 
 from underprint_app import engine, mark_page, theme, viewer
@@ -121,6 +121,7 @@ def window(qapp, make_store):
     for w in made:
         w.shutdown()
         w.deleteLater()
+        qapp.sendPostedEvents(w, QEvent.Type.DeferredDelete)  # else it lives on, and moves, in the next test
 
 
 @pytest.fixture
